@@ -209,6 +209,17 @@ nothing open at all, by its status, its findings file or an inline finding
 fingerprint, with or without its line, never closes by trailer, so no closure
 line puts its location in the PR body.
 
+A fix commit with no trailer closes its finding the same way (`cleared_by_review`,
+GSKI-1 #4) when that commit changed the finding's own line after every review-log
+row that holds the finding open (the `path:line:category` line does not map
+unchanged through it), and a later complete full review that read the whole PR
+(a pass 1 or the read-only final review, never a repeat round that read only its
+range) read it clean. This never closes a finding with no line in its fingerprint,
+a finding whose raising row has no commit, a gate or security finding, a commit
+that changed only other lines of the file, a change made only before the finding
+was raised, or one a later round left open, so a real blocker the lane never
+touched stays open. Write prints `REVIEW_CLEAR:` and the PR body says the fix had no trailer.
+
 <a id="one-grant-path"></a>
 **A ruling at the cap needs no grant.** The Captain rules a blocker a note with
 `gstack-approvals rule` ([ruled notes](ship-policy.md#ruled-notes)); a ruled
@@ -234,7 +245,7 @@ rows, `claim`) was removed in GST-3562 part 4.
 | a light pass 1 whose below-floor fixes change no runtime lines | done |
 | round 2 that fixed anything, blocking or below the floor | one read-only full review of the final head, with no fix round (R51) |
 | round 2 on a light diff whose below-floor fixes change no runtime lines | done: notes in the PR body |
-| a fix after that read-only review | stop: the lane's Captain rules it a note (one `gstack-approvals rule --finding edit:<path>` per edited path, which finish then routes as `RULED_EDIT`: [ruled edits](ship-policy.md#ruled-edits)), or the fix goes to a new /gstack-ship run's read-only full review |
+| a fix after that read-only review | stop: the lane's Captain rules it a note (one `gstack-approvals rule --finding edit:<path>` per changed path, deletions included, which finish then routes as `RULED_EDIT`: [ruled edits](ship-policy.md#ruled-edits)), or the fix goes to a new /gstack-ship run's read-only full review |
 | a full pass that leaves a blocking finding open (fixed or not) | stop: name it for the owner |
 | a stop (any row above) on gate class before Step 11's voices ran | Step 11's voices (adversarial, outside, targeted), then ask again with `--adversarial-ran` |
 
@@ -729,9 +740,52 @@ how many files and bytes were left out and that the reader must not report on
 their absence. Excluded paths count as docs for the depth and never trigger the
 numeric-claim scan or a targeted class; kept files keep their own class.
 
+<a id="review-ceiling"></a>
 Independently of the key, no reader is handed more than 2,000,000 bytes of
-diff: `gstack-review-dispatch` stops with `REVIEW_DIFF_TOO_LARGE` before it writes
-anything, instead of a review of the part a reader happened to see.
+diff. When one reader's kept diff is bigger than that, `gstack-review-dispatch pass`
+reviews it in slices instead of cutting it (`lib/review-slices.ts`):
+
+1. **Plan once.** From the diff it already read, pass packs the reader's files into
+   at most 8 slices of at most 2,000,000 bytes each. It keeps each top-level folder
+   in one slice when the folder fits, and otherwise splits the folder by its
+   subfolders and files in sorted path order. Both sides of a rename stay in one
+   slice, and so does a file beside the folder that replaces it.
+2. **Each slice is a reader.** Reader `R` becomes `R#1/k` … `R#k/k` in the manifest.
+   Every `git diff` command in a slice's brief names that slice's paths as
+   `:(top,literal)` items next to the reader's exclude items (a folder whose every
+   file is in the slice is named once), kept files under the base policy's patterns
+   come back through the slice's own keep command, and the brief says it is slice
+   `i` of `k`. A native reader's fixture summary lists only that slice's test,
+   fixture and spec files. Collect and sent take `--slice i/k`.
+3. **Coverage is checked twice.** Before anything is written, pass asks git for each
+   slice's file list and refuses unless the lists share no file, together equal the
+   reader's whole kept-file list, and each slice's diff is at or under the ceiling.
+   The manifest and each slice's ledger render record the sha256 of the kept-file
+   list and of the slice's list. `verify` recomputes them with git at the reviewed
+   tree and prints one `SLICE <reader>` row: `MATCH` only when every slice 1..k was
+   rendered from one plan on one tree and collected, no two slices share a file and
+   no kept file is in no slice. `MISSING`, `NOT_COLLECTED`, `MIXED`, `CHANGED`,
+   `OVERLAP`, `DROPPED`, `OVER` or `UNREADABLE` makes it `VERIFY: dirty`, so the
+   pass binds no review row and no receipt. A `stage` whose tree moved after pass
+   planned the slices refuses before rendering them.
+4. **One reviewer.** A sliced reader is still one reviewer: one plan entry, one
+   review-log row and one start token (Step 11 takes one `adversarial-review`
+   start for a native voice however many slices it has), and one R51 round. Its
+   findings are collected under each slice's key and judged together.
+
+What still stops with `REVIEW_DIFF_TOO_LARGE`: one file (one diff section) over
+2,000,000 bytes by itself (`slices=refused(file=…)` names it), a diff that needs
+more than 8 slices (`slices=refused(needs=N cap=8)`), and a slice whose paths
+would take more than the 24,000 argument bytes one command may carry. A standalone
+`render` never slices; its refusal says how many slices the pass would use. The
+outside voice is not sliced: it keeps its single embedded diff, cut at the ceiling
+with the files it left out named in its brief. A reader at or under the ceiling is
+unchanged, byte for byte.
+
+Each slice is its own subagent, so a stage of several over-ceiling readers can need
+more subagents than the thread may run at once. The Capy pass program queues the
+rest and starts them as slots free; a reader still queued after 20 minutes stops the
+pass with `still queued`, and rerunning the same program resumes from the manifest.
 
 ## What readers may fetch
 
@@ -799,6 +853,11 @@ The checkout's own build output is not a fetch either: a new big native executab
 `FETCH_IGNORED: … reason=build-output`. A big file under an ignored directory or a
 glob, a non-executable at that path, or a path only an uncommitted `.gitignore`
 edit names still counts as a download.
+A copy of the runtime the sweep itself runs on (`process.execPath`, such as a test
+that copies its own `bun` into the temp dir) is not a fetch either: a new big file
+with exactly that binary's size and SHA-256 prints
+`FETCH_IGNORED: … reason=host-runtime`. A file named `bun` with any byte changed,
+added or removed, or a copy of any other binary, still counts as a download.
 A `Bun.spawn` child given no `env` keeps the temp dir its test process started
 with, so its fixtures land outside the marked root and still count.
 
@@ -819,7 +878,7 @@ puts in the receipt:
 | `review_loop.passes` | full review passes this ship ran (1 or 2; up to 3 under `review_scope: diff-plus-blocking` or `all`) |
 | `review_loop.blocking_found` | every blocker found (GST-951): the rows' blocking findings (classified, or an unclassified CRITICAL), plus each ledger CRITICAL (as collected or judged) that no row finding from the same reviewer at the same path:line accounts for (each row finding pairs with one per ledger), so an adversarial, outside-voice or not-yet-classified blocker counts and one whose newest classification is below the floor does not. An unreadable ledger, merged file or judged set, or a judged set changed since `judge`, is `REVIEW_SCOPE_LEDGER`, never a count |
 | `review_loop.unrecorded` | blockers found that no row gives a disposition (fixed, deferred, noted, skipped, a gate answer); absent when 0 |
-| `review_loop.open` | blockers a row still holds as `open` at its newest action, gate findings aside (GST-3075), each its ledger id or fingerprint (or `{ id, fingerprint }`); Step 11's `adversarial-review` row counts here like a pass's row but is never a pass or a round. Only a later row's action clears one, or a [trailer-carrying fix](#what-closes-a-finding) (`cleared_by_trailer`; a receipt written before fix-check grants were removed may still hold `cleared_by_grant`), and while any is left with no owner ruling, `gstack-ship-receipt write` refuses with [`RECEIPT_BLOCKER_OPEN`](troubleshooting.md#receipt-blocker-open); absent when 0 |
+| `review_loop.open` | blockers a row still holds as `open` at its newest action, gate findings aside (GST-3075), each its ledger id or fingerprint (or `{ id, fingerprint }`); Step 11's `adversarial-review` row counts here like a pass's row but is never a pass or a round. Only a later row's action clears one, or a [trailer-carrying fix](#what-closes-a-finding) (`cleared_by_trailer`), or a trailerless fix that changed the finding's own line (`cleared_by_review`), each read clean by a later full review (a receipt written before fix-check grants were removed may still hold `cleared_by_grant`), and while any is left with no owner ruling, `gstack-ship-receipt write` refuses with [`RECEIPT_BLOCKER_OPEN`](troubleshooting.md#receipt-blocker-open); absent when 0 |
 | `review_loop.unbound` | what could not bind (GST-1168), each printed as `REVIEW_SCOPE_UNBOUND: <what>: <why>`: a row with no start token and no readable time, a `pN` ledger with no review row of pass N (a fix-check ledger in a `pN` directory is not a pass ledger, GST-1775), a row finding's `ledger_id` no ledger collected, a `Review-Finding` trailer naming nothing; absent when 0 |
 | `review_loop.ledgers_read` | dispatch ledgers the count read; absent under `--no-ledger` |
 | `REVIEW_SCOPE_VOIDED:` (stderr, not a receipt field) | an abandoned pass (GBEV-3): a `pN` ledger never judged that no row names, replaced by a later `pM` ledger (M > N) that was judged or is named. Its findings are left out of every count above instead of counting as unbound and unrecorded. A fix-check ledger and the last pass are never voided |
