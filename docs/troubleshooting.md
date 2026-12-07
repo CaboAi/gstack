@@ -38,6 +38,50 @@ Claude Code, the largest session journal and recent
 no paid call: the Codex rows report the cached model check and its age, and
 `--live` runs that check once. Paste its output into bug reports.
 
+<a id="doctor-scan-repo"></a>
+### Scan an untrusted repository before opening it (`gstack-doctor --scan-repo`)
+
+Run `~/.claude/skills/gstack/bin/gstack-doctor --scan-repo [path] [--json]`
+before opening or running Git, an IDE, a Dev Container, or an agent inside an
+untrusted repository (omitting `path` scans the current directory). The scan is
+strictly static and read-only in pure TypeScript: it never runs `git`, shells,
+or files from the target repository, refuses symlinks that point outside the
+repository root, and fails closed if a config file is unreadable, oversized, or
+malformed. It is designed for quiescent untrusted checkouts prior to opening
+(using component-wise symlink containment, `O_NOFOLLOW | O_NONBLOCK` opens,
+Linux `/proc/self/fd` verification, and POSIX inode checks rather than native
+FFI against concurrent local filesystem mutators).
+
+It checks five threat classes:
+
+- **Git config, hooks, and attributes** — `.git/config`, `config.worktree`,
+  bare-repository `config`/`hooks/`, `.gitmodules`, `.gitconfig`,
+  `.git/hooks/*` (non-`.sample` files), `.gitattributes` (root and nested),
+  and `.git` worktree `gitdir:` / `commondir` pointers for execution hooks,
+  shell aliases, credential helpers, `ext::` transports, custom
+  filter/diff/merge drivers, or out-of-root redirects.
+- **IDE auto-run and executable overrides** — `.vscode/tasks.json` (JSONC and
+  Unicode-escape aware) for `runOptions.runOn: folderOpen` or custom shell
+  overrides, plus `.vscode/settings.json` (including language override blocks)
+  and root or subdirectory `*.code-workspace` files (including `path` and
+  `file://` member folders) for executable and terminal environment overrides.
+- **Dev Containers** — `.devcontainer.json`, `.devcontainer/*/devcontainer.json`,
+  and structurally parsed `dockerComposeFile` YAML files for host-side
+  `initializeCommand`, `privileged` flags, unconfined capabilities, and
+  sensitive host mounts (`mounts`, `workspaceMount`, and `runArgs` touching
+  `docker.sock`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, bare `$HOME`
+  or `/home/<user>` / `/Users/<user>`, `/run`, `/etc`, or `/`).
+- **Repo-local agent and MCP configs** — `.mcp.json`, `.cursor/mcp.json`,
+  `.vscode/mcp.json`, `.claude/settings*.json`, `.codex/config.toml`, and
+  `.codex/hooks.json` for local commands, lifecycle hooks, environment
+  overrides, or disabled sandboxes.
+- **Invisible Unicode and bidirectional spoofing** — Unicode Tags
+  (`U+E0000..U+E007F`), bidirectional overrides/isolates/marks (Trojan Source),
+  and zero-width or variation-selector smuggling clusters in agent instructions.
+
+Exit codes: `0` clean, `1` findings or fail-closed warnings, `2` usage error.
+Pass `--json` for machine-readable output (`{ ok, root, scanned_files, findings, warnings }`).
+
 ---
 
 ## Quick answers
@@ -75,6 +119,8 @@ types into that element; bare `browse type <text>` types into whatever has focus
 **Don't use some skills?** `gstack-config set disabled_skills make-pdf,pair-agent` stops registering them on every host, so their descriptions stop loading into each session. Claude Code updates right away; other hosts on their next `./setup --host <name>` or `/gstack-upgrade`. Their files stay installed, so a skill that calls a disabled one still works (you get a warning). Typos are rejected with the closest skill name, `gstack-upgrade` can't be disabled, and `gstack-config set disabled_skills ""` re-enables everything.
 
 **Never use plan mode?** `gstack-config set plan_mode_preamble off` leaves the "Plan Mode Safe Operations" and "Skill Invocation During Plan Mode" sections (about 1.6 KB per skill) out of every installed skill on the next `./setup` run; the command prints the exact `./setup --refresh-registered` line that applies it. Claude Code then serves a render under `~/.gstack/render/claude` instead of the committed files. Commands marked "PLAN MODE EXCEPTION — ALWAYS RUN" keep their marker. `gstack-config set plan_mode_preamble on` (the default) and another `./setup` bring the sections back. It matters for Claude Code, Copilot and OpenCode: hosts without plan mode (Codex and others) never carry these sections.
+
+**Don't want gstack writing learnings to `~/.gstack`?** `gstack-config set operational_learnings off` stops operational and automatic learning writes right away (explicit user-stated non-operational `/learn` entries still work) and leaves the "Operational Self-Improvement" and "Capture Learnings" sections out of rendered skills on the next `./setup` run (persisting across `/gstack-upgrade`). `gstack-config set operational_learnings on` (the default) and another `./setup` turn them back on.
 
 **Want namespaced commands?** `cd ~/.claude/skills/gstack && ./setup --prefix` — switches from `/qa` to `/gstack-qa`. Useful if you run other skill packs alongside gstack.
 
@@ -707,9 +753,9 @@ setup stopped before downloading anything.
 
 **What is kept.** Nothing was downloaded, unpacked, or changed.
 
-**Fix.** Install the named tool (for example `sudo apt-get install -y unzip`
-or `brew install unzip`), or install Bun manually from https://bun.sh, then
-re-run `./setup --yes`.
+**Fix.** Install the named tool (for example `sudo apt-get install -y unzip`,
+`sudo zypper install -y unzip`, or `brew install unzip`), or install Bun
+manually from https://bun.sh, then re-run `./setup --yes`.
 
 **Expected result.** All preflight tools resolve on `PATH` and setup
 downloads, verifies, and links Bun.
@@ -2072,8 +2118,8 @@ it; `gstack-outside-voice run` sends that default to Anthropic only.
 ### `... outside review unavailable: the response lacks the markers this gate requires (...)`
 
 **Meaning.** The answer did not contain what the gate checks: a
-`Recommendation: ... because ...` line (or a `## Recommendation` heading whose
-next non-blank line is a plain sentence with a `because` reason), a
+`Recommendation:` line that pairs an action with a reason (or a
+`## Recommendation` heading whose next non-blank line does), a
 `SCORE:`/`AMBIGUITIES:` pair, autoplan's `INPUT: <phase> <sha256>` line and
 `gstack-findings` fence, or severity tags. `gstack-outside-voice run` judges a
 prompt that carries autoplan's RESULT FORMAT by that format (`--gate autoplan`),
@@ -2792,7 +2838,8 @@ defaults, or set models the picked provider and your key can use.
 
 **What is kept.** Nothing was sent or spent.
 
-**Fix.** Get a free Gemini key at https://aistudio.google.com/apikey, then
+**Fix.** Create a Gemini key at https://aistudio.google.com/apikey and turn on
+billing for its Google Cloud project (Gemini image models have no free tier), then
 `export GEMINI_API_KEY=<key>` or `printf %s "$KEY" | $D setup --provider gemini --key-stdin`.
 
 **Expected result.** The next design command prints `Using Gemini key from ...`.
@@ -2827,8 +2874,10 @@ key's project. To use OpenAI instead: `export GSTACK_DESIGN_PROVIDER=openai`.
 <a id="design-gemini-quota"></a>
 ### `Gemini API error (429 ...): ... no image quota left today`
 
-**Meaning.** The key's daily quota for the model is used up, or the key is on a
-free tier with no quota for image models. `$D` does not retry this; a
+**Meaning.** The key's daily quota for the model is used up, or the key has no
+billing. Google lists no free tier for any Gemini image model, so a key without
+billing gets a 429 with `limit: 0` on its first image request; `$D` then says
+`Gemini image models have no free tier`. `$D` does not retry this; a
 short-term 429 is retried after Google's suggested delay.
 
 **Fix.** Enable billing for the key in Google AI Studio, wait for the daily
@@ -3801,6 +3850,345 @@ These codes come from `bin/gstack-e2e-receipt` (`lib/e2e-receipt.ts`, `lib/e2e-r
 ### `E2E_LOG_OVERSIZE`
 **Meaning.** Captured suite output exceeded the bounded secret-scan byte limit and could not be safely verified (exit 4). **Fix.** Reduce verbose debug logging in the E2E suite so stdout/stderr stays within the bounded scan limit, then rerun.
 
+## CI audit codes
+
+These codes come from `bin/gstack-ci-audit` (`lib/ci-audit/*`). See [docs/ci-audit.md](ci-audit.md) for usage and exit-code details.
+
+<a id="ci-audit-usage"></a>
+### `CI_AUDIT_USAGE`
+**Meaning.** Invalid CLI arguments or unknown flag passed to `gstack-ci-audit` (exit 2). **Fix.** Run `gstack-ci-audit --help` to view supported subcommands and options.
+
+<a id="ci-audit-config-invalid"></a>
+### `CI_AUDIT_CONFIG_INVALID`
+**Meaning.** `.gstack/ci-audit.json` failed schema validation, had an unsupported `schema_version`, or included disallowed keys (exit 2). **Fix.** Fix the reported field or run `gstack-ci-audit init-config` to write a valid schema v1 file.
+
+<a id="ci-audit-csv-invalid"></a>
+### `CI_AUDIT_CSV_INVALID`
+**Meaning.** A supplied provider billing CSV could not be parsed or missed required columns (exit 2). **Fix.** Export a fresh usage or invoice CSV from the provider console and confirm its header row.
+
+<a id="ci-audit-csv-period-mismatch"></a>
+### `CI_AUDIT_CSV_PERIOD_MISMATCH`
+**Meaning.** The requested audit date window does not overlap the dates inside the supplied billing CSV (exit 2). **Fix.** Omit explicit date flags so the window aligns to the CSV automatically, or supply a CSV for that period.
+
+<a id="ci-audit-base-ref-missing"></a>
+### `CI_AUDIT_BASE_REF_MISSING`
+**Meaning.** `gstack-ci-audit diff` could not resolve its `--base` git ref, commonly in a depth-1 shallow CI checkout (exit 2). **Fix.** Run `git fetch --no-tags --depth=1 origin refs/heads/<branch>:refs/remotes/origin/<branch>` and rerun.
+
+<a id="ci-audit-unsafe-output-path"></a>
+### `CI_AUDIT_UNSAFE_OUTPUT_PATH`
+**Meaning.** The output or config path escaped the allowed directory, crossed a symlink, or pointed to a non-regular file (exit 2). **Fix.** Write reports inside the repository or an owned private directory without symlinks.
+
+<a id="ci-audit-run-unavailable"></a>
+### `CI_AUDIT_RUN_UNAVAILABLE`
+**Meaning.** Live GitHub Actions runtime analysis (`run` / `cache`) is not available in this offline-first build (exit 2). **Fix.** Run `gstack-ci-audit static` or `gstack-ci-audit diff --base <ref>` offline, or upgrade gstack when runtime support is available.
+
+<a id="ci-audit-gh-missing"></a>
+### `CI_AUDIT_GH_MISSING`
+**Meaning.** Neither `gh` nor `GH_TOKEN` is available for GitHub API requests (exit 3). **Fix.** Install `gh` and authenticate with `gh auth login`, or export `GH_TOKEN`.
+
+<a id="ci-audit-gh-unauthenticated"></a>
+### `CI_AUDIT_GH_UNAUTHENTICATED`
+**Meaning.** GitHub API credentials are missing or rejected (exit 3). **Fix.** Run `gh auth login` or `export GH_TOKEN=...` with read-only `actions` and `contents` access.
+
+<a id="ci-audit-repo-not-found"></a>
+### `CI_AUDIT_REPO_NOT_FOUND`
+**Meaning.** The target repository was not found or the token lacks read access (exit 3). **Fix.** Check the `owner/repo` name and grant the token `actions: read` and `contents: read`.
+
+<a id="ci-audit-rate-limit-low"></a>
+### `CI_AUDIT_RATE_LIMIT_LOW`
+**Meaning.** Remaining GitHub API quota is below the calls planned for this audit (exit 3). **Fix.** Wait for rate-limit reset, shorten the date window, or reduce `--max-job-calls`.
+
+<a id="ci-audit-gh-api-error"></a>
+### `CI_AUDIT_GH_API_ERROR`
+**Meaning.** The GitHub API returned an error during collection (exit 3). **Fix.** Check the HTTP status and `X-GitHub-Request-Id` printed on stderr, verify scopes, and rerun.
+
+<a id="ci-audit-truncated"></a>
+### `CI_AUDIT_TRUNCATED`
+**Meaning.** History collection reached a call limit, deadline, or unsplittable 1-second burst so coverage is incomplete (exit 4). **Fix.** Raise `--max-list-calls`, `--max-job-calls`, or `--deadline-s`, or pass `--allow-partial` to accept a lower-bound report.
+
+<a id="ci-audit-incomplete"></a>
+### `CI_AUDIT_INCOMPLETE`
+**Meaning.** Zero workflows could be parsed or a requested input source failed (exit 4). **Fix.** Repair the YAML syntax, size, or anchor errors printed on stderr, or pass `--allow-partial` if partial output is intended.
+
+<a id="ci-audit-internal"></a>
+### `CI_AUDIT_INTERNAL`
+**Meaning.** An unexpected internal error occurred; a redacted stack trace was saved under `$GSTACK_STATE_ROOT/projects/<slug>/ci-audit/error-*.log` (exit 70). **Fix.** Inspect the redacted trace log path on stderr and report the issue if reproducible.
+
+## Porting & Migration CLI (`gstack-port`)
+
+<a id="port-slice-missing-parity"></a>
+### `PORT_SLICE_MISSING_PARITY` (exit 1)
+
+**Meaning.** A port slice lacks required CI-run parity test coverage or skipped required parity files/arms. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Add or run the listed required parity test files across every configured arm, then rerun gstack-port.
+
+<a id="port-slice-oversized"></a>
+### `PORT_SLICE_OVERSIZED` (exit 1)
+
+**Meaning.** A port slice exceeds cap_source_lines after excluding test, fixture, and lockfile globs. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Split the oversized unit into smaller reviewable slices at or below cap_source_lines and rerun.
+
+<a id="port-slice-strict-mixed"></a>
+### `PORT_SLICE_STRICT_MIXED` (exit 1)
+
+**Meaning.** A port slice mixes strict paths (shared code, lockfiles, CI workflows, migrations, or strict members) with non-strict port source files. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Move the strict path changes into their own dedicated slice PR and rerun check-slice.
+
+<a id="port-slice-scc-oversized"></a>
+### `PORT_SLICE_SCC_OVERSIZED` (exit 1)
+
+**Meaning.** A strongly connected dependency cycle exceeds cap_source_lines and cannot be packed into one slice. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Break the dependency cycle at the suggested cycle_break edge with a thin interface slice first, then rerun plan.
+
+<a id="port-status-warn"></a>
+### `PORT_STATUS_WARN` (exit 1)
+
+**Meaning.** Port status reported warnings (gap threshold, open-slice cap, stale refs, or unknown open count) under --strict-warnings. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Land open slices, refresh remote refs, or resolve the listed warnings before starting new trunk work.
+
+<a id="port-sync-overdue"></a>
+### `PORT_SYNC_OVERDUE` (exit 1)
+
+**Meaning.** Base-to-trunk sync lag exceeds limits.sync_hours while base has unmerged commits. (Side effects: `none`, recovery: `retry_after_sync`, max retries: 1.)
+
+**Fix.** Run gstack-port sync --dry-run to preview conflicts, then sync trunk with base before continuing port work.
+
+<a id="port-sync-conflicts"></a>
+### `PORT_SYNC_CONFLICTS` (exit 1)
+
+**Meaning.** Off-checkout base-to-trunk merge produced conflicts sorted by risk tier. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Resolve the listed conflicts starting from Tier 1 (shared paths), or rerun with --materialize-conflicts on a clean trunk checkout.
+
+<a id="port-sync-raced"></a>
+### `PORT_SYNC_RACED` (exit 1)
+
+**Meaning.** The target trunk ref moved concurrently before the compare-and-swap ref update completed. (Side effects: `none`, recovery: `retry_after_sync`, max retries: 2.)
+
+**Fix.** Fetch the updated trunk ref and rerun gstack-port sync against the latest commit.
+
+<a id="port-multi-merge-base"></a>
+### `PORT_MULTI_MERGE_BASE` (exit 1)
+
+**Meaning.** Criss-cross merge history produced multiple merge bases between trunk and base. (Side effects: `none`, recovery: `ask_human`, max retries: 0.)
+
+**Fix.** Audit the listed merge-base commits manually and reconcile history before running automated sync.
+
+<a id="port-parity-failed"></a>
+### `PORT_PARITY_FAILED` (exit 1)
+
+**Meaning.** Parity verification failed on one or more configured arms or test files. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Inspect the redacted parity diff or test failure output, fix the divergence, and rerun verification.
+
+<a id="port-audit-survivors"></a>
+### `PORT_AUDIT_SURVIVORS` (exit 1)
+
+**Meaning.** One or more reachable injected mutants survived the parity suite. (Side effects: `state_root_only`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Add parity assertions that catch each surviving mutant ID and rerun gstack-port audit.
+
+<a id="port-gap-regression"></a>
+### `PORT_GAP_REGRESSION` (exit 1)
+
+**Meaning.** A base-branch change introduced new refused calls not covered by the checked-in baseline. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Port the newly added call or update the baseline through the configured acceptance policy.
+
+<a id="port-gap-baseline-weakened"></a>
+### `PORT_GAP_BASELINE_WEAKENED` (exit 1)
+
+**Meaning.** A change weakened the checked-in refused-call baseline by raising counts or adding unaccepted known-gap rows. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Restore the baseline counts or port the call so the capability gap only ratchets down.
+
+<a id="port-gap-baseline-stale"></a>
+### `PORT_GAP_BASELINE_STALE` (exit 1)
+
+**Meaning.** The checked-in refused-call baseline lists rows whose counts exceed the current codebase. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Ratchet down the stale baseline rows to match the reduced refused-call counts.
+
+<a id="port-usage"></a>
+### `PORT_USAGE` (exit 2)
+
+**Meaning.** Invalid CLI arguments, incompatible flags, or conflicting --base vs config.base_branch. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Run gstack-port --help to check flags, or pass --override-base when intentionally targeting a different base ref.
+
+<a id="port-command-unavailable"></a>
+### `PORT_COMMAND_UNAVAILABLE` (exit 2)
+
+**Meaning.** This gstack-port subcommand is not shipped in this release yet. (Side effects: `none`, recovery: `rerun_upgrade`, max retries: 0.)
+
+**Fix.** Use the available PR 1 commands (init-config, schema, plan, check-slice, status, sync, audit) or run /gstack-upgrade once available.
+
+<a id="port-config-invalid"></a>
+### `PORT_CONFIG_INVALID` (exit 2)
+
+**Meaning.** .gstack/port.json or a referenced catalog failed strict schema validation. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Fix the reported JSON pointer field or run gstack-port init-config --detect to generate a valid schema_version 1 config.
+
+<a id="port-base-ref-missing"></a>
+### `PORT_BASE_REF_MISSING` (exit 2)
+
+**Meaning.** The required base or trunk git ref could not be resolved locally. (Side effects: `none`, recovery: `fix_input`, max retries: 1.)
+
+**Fix.** Fetch the base and trunk branches (git fetch --no-tags origin <base> <trunk>) or pass --base <ref> explicitly.
+
+<a id="port-shallow-clone"></a>
+### `PORT_SHALLOW_CLONE` (exit 2)
+
+**Meaning.** Repository is a shallow clone or partial clone with promisor remote and cannot prove merge-base or full history. (Side effects: `none`, recovery: `fix_input`, max retries: 1.)
+
+**Fix.** Fetch complete history (git fetch --unshallow or actions/checkout with fetch-depth: 0) before rerunning.
+
+<a id="port-git-too-old"></a>
+### `PORT_GIT_TOO_OLD` (exit 2)
+
+**Meaning.** Installed git version is older than required for off-checkout merge-tree operations. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Upgrade git to 2.38 or newer on this machine and rerun gstack-port.
+
+<a id="port-git-identity-missing"></a>
+### `PORT_GIT_IDENTITY_MISSING` (exit 2)
+
+**Meaning.** Git committer identity (GIT_COMMITTER_IDENT) is not configured for creating sync commits. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Configure git user.name and user.email (or GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL) before rerunning sync.
+
+<a id="port-dirty-worktree"></a>
+### `PORT_DIRTY_WORKTREE` (exit 2)
+
+**Meaning.** The checkout has uncommitted or untracked changes where a clean worktree is required. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Commit, stash, or discard local changes before rerunning with --materialize-conflicts.
+
+<a id="port-trunk-checked-out"></a>
+### `PORT_TRUNK_CHECKED_OUT` (exit 2)
+
+**Meaning.** Refused to update the trunk branch ref because it is currently checked out in a worktree. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Fast-forward that checkout explicitly with git merge --ff-only <candidate_sha> or switch it off the trunk branch first.
+
+<a id="port-unsafe-path"></a>
+### `PORT_UNSAFE_PATH` (exit 2)
+
+**Meaning.** A configured or requested path escapes the repository/state root or traverses a symlink. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Use a repo-relative path without parent traversal or symlinks and rerun gstack-port.
+
+<a id="port-unsafe-ci-event"></a>
+### `PORT_UNSAFE_CI_EVENT` (exit 2)
+
+**Meaning.** Refused to execute candidate-code adapter commands under an elevated CI event (pull_request_target or workflow_run). (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Move candidate-code runners (check-slice --run-parity, sync, audit) to an unprivileged pull_request job with read-only permissions.
+
+<a id="port-untrusted-receipt"></a>
+### `PORT_UNTRUSTED_RECEIPT` (exit 2)
+
+**Meaning.** Refused a slice parity receipt that is tracked inside the candidate commit or fails tree OID binding. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Generate receipts under $GSTACK_STATE_ROOT via check-slice --run-parity instead of committing receipts into the PR tree.
+
+<a id="port-audit-resume-mismatch"></a>
+### `PORT_AUDIT_RESUME_MISMATCH` (exit 2)
+
+**Meaning.** The audit journal to resume does not match the current tree OID, config hash, catalog hash, or mutant ID set. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Start a fresh gstack-port audit run without --resume, or pass --resume <run_id> matching the exact inputs.
+
+<a id="port-tolerance-wildcard"></a>
+### `PORT_TOLERANCE_WILDCARD` (exit 2)
+
+**Meaning.** Parity tolerances may not use global wildcards or overlapping field rules. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Scope each parity tolerance to an explicit case file and non-overlapping JSON field path.
+
+<a id="port-commands-disabled"></a>
+### `PORT_COMMANDS_DISABLED` (exit 3)
+
+**Meaning.** Repository adapter commands are disabled by default and require explicit opt-in. (Side effects: `none`, recovery: `ask_human`, max retries: 0.)
+
+**Fix.** Ask the user before rerunning with --allow-repo-commands after reviewing the exact argv tuple to execute.
+
+<a id="port-sync-locked"></a>
+### `PORT_SYNC_LOCKED` (exit 3)
+
+**Meaning.** Another gstack-port sync process currently holds the per-trunk lock. (Side effects: `none`, recovery: `retry_after_lock`, max retries: 2.)
+
+**Fix.** Wait for the active sync process to finish before rerunning gstack-port sync.
+
+<a id="port-sync-push-rejected"></a>
+### `PORT_SYNC_PUSH_REJECTED` (exit 3)
+
+**Meaning.** Fast-forward push of the verified candidate commit to the remote trunk branch was rejected. (Side effects: `none`, recovery: `retry_after_sync`, max retries: 2.)
+
+**Fix.** Fetch the remote trunk branch and rerun gstack-port sync so the candidate includes the latest remote commits.
+
+<a id="port-adapter-failed"></a>
+### `PORT_ADAPTER_FAILED` (exit 3)
+
+**Meaning.** A configured adapter command (setup_cmd, build_cmd, deps_cmd, gap_cmd, or mutants_cmd) exited non-zero. (Side effects: `local_worktree_only`, recovery: `fix_code`, max retries: 1.)
+
+**Fix.** Inspect the redacted adapter output, fix the command or environment prerequisite, and rerun.
+
+<a id="port-adapter-timeout"></a>
+### `PORT_ADAPTER_TIMEOUT` (exit 3)
+
+**Meaning.** An adapter command exceeded its timeout and its process group was terminated. (Side effects: `local_worktree_only`, recovery: `fix_input`, max retries: 1.)
+
+**Fix.** Optimize the adapter command or raise commands.timeout_ms in .gstack/port.json before rerunning.
+
+<a id="port-audit-baseline-failed"></a>
+### `PORT_AUDIT_BASELINE_FAILED` (exit 3)
+
+**Meaning.** The unmodified baseline failed setup, build, or parity tests before any mutant was injected. (Side effects: `state_root_only`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Make the baseline parity suite pass on the reported arm and file before running gstack-port audit.
+
+<a id="port-parity-harness-failed"></a>
+### `PORT_PARITY_HARNESS_FAILED` (exit 3)
+
+**Meaning.** The parity runner harness crashed or failed to emit a valid envelope before comparing product bytes. (Side effects: `none`, recovery: `fix_code`, max retries: 1.)
+
+**Fix.** Repair the parity runner invocation or artifact directory setup and rerun.
+
+<a id="port-audit-incomplete"></a>
+### `PORT_AUDIT_INCOMPLETE` (exit 4)
+
+**Meaning.** Mutation audit coverage is incomplete due to stale, unbuildable, timed-out, or zero reachable mutants. (Side effects: `state_root_only`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Update stale or unbuildable mutant definitions so every expected mutant ID cleanly executes and reconciles.
+
+<a id="port-adapter-output-cap"></a>
+### `PORT_ADAPTER_OUTPUT_CAP` (exit 4)
+
+**Meaning.** Adapter stdout or stderr exceeded commands.max_output_bytes so output was terminated and withheld. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Reduce adapter log verbosity or raise commands.max_output_bytes (or pass --max-output-bytes up to 128 MiB) and rerun.
+
+<a id="port-slice-uncountable-source"></a>
+### `PORT_SLICE_UNCOUNTABLE_SOURCE` (exit 4)
+
+**Meaning.** A byte-binary file under port_paths or shared_paths cannot be line-counted for slice cap enforcement. (Side effects: `none`, recovery: `fix_input`, max retries: 0.)
+
+**Fix.** Convert UTF-16/binary source to UTF-8 text or explicitly classify intentional binary assets under paths.fixture_globs or paths.binary_source_allow_globs.
+
+<a id="port-internal"></a>
+### `PORT_INTERNAL` (exit 70)
+
+**Meaning.** Gstack-port encountered an unexpected internal error and wrote a redacted trace log under the state root. (Side effects: `state_root_only`, recovery: `inspect_trace`, max retries: 0.)
+
+**Fix.** Inspect the redacted error trace locator printed to stderr and file a bug report if reproducible.
+
 ## Uninstall
 
 ### `gstack-uninstall: refusing to delete <folder>: <checkout> has uncommitted changes` (or `has commits no remote-tracking branch contains`, `registers the locked worktree <path>`)
@@ -3862,7 +4250,7 @@ matching section in the crew guide.
 
 <a id="eval-plan-stale"></a>[`eval-plan-stale`](../crew/docs/troubleshooting.md#eval-plan-stale) · <a id="eval-price-missing"></a>[`eval-price-missing`](../crew/docs/troubleshooting.md#eval-price-missing) · <a id="eval-quick-look-no-number"></a>[`eval-quick-look-no-number`](../crew/docs/troubleshooting.md#eval-quick-look-no-number) · <a id="eval-report-no-answer-only"></a>[`eval-report-no-answer-only`](../crew/docs/troubleshooting.md#eval-report-no-answer-only) · <a id="eval-report-no-gstack-row"></a>[`eval-report-no-gstack-row`](../crew/docs/troubleshooting.md#eval-report-no-gstack-row) · <a id="eval-report-third-model-unnamed"></a>[`eval-report-third-model-unnamed`](../crew/docs/troubleshooting.md#eval-report-third-model-unnamed)
 
-<a id="eval-report-unplanted-zero"></a>[`eval-report-unplanted-zero`](../crew/docs/troubleshooting.md#eval-report-unplanted-zero) · <a id="eval-stage0-unproven"></a>[`eval-stage0-unproven`](../crew/docs/troubleshooting.md#eval-stage0-unproven) · <a id="evidence-bundle-invalid"></a>[`evidence-bundle-invalid`](../crew/docs/troubleshooting.md#evidence-bundle-invalid) · <a id="evidence-identity-unknown"></a>[`evidence-identity-unknown`](../crew/docs/troubleshooting.md#evidence-identity-unknown) · <a id="evidence-too-large"></a>[`evidence-too-large`](../crew/docs/troubleshooting.md#evidence-too-large) · <a id="evidence-unverified"></a>[`evidence-unverified`](../crew/docs/troubleshooting.md#evidence-unverified)
+<a id="eval-aa-failed"></a>[`eval-aa-failed`](../crew/docs/troubleshooting.md#eval-aa-failed) · <a id="eval-aa-inconclusive"></a>[`eval-aa-inconclusive`](../crew/docs/troubleshooting.md#eval-aa-inconclusive) · <a id="eval-grader-lock-invalid"></a>[`eval-grader-lock-invalid`](../crew/docs/troubleshooting.md#eval-grader-lock-invalid) · <a id="eval-grader-tampered"></a>[`eval-grader-tampered`](../crew/docs/troubleshooting.md#eval-grader-tampered) · <a id="eval-report-unplanted-zero"></a>[`eval-report-unplanted-zero`](../crew/docs/troubleshooting.md#eval-report-unplanted-zero) · <a id="eval-selftest-failed"></a>[`eval-selftest-failed`](../crew/docs/troubleshooting.md#eval-selftest-failed) · <a id="eval-selftest-inconclusive"></a>[`eval-selftest-inconclusive`](../crew/docs/troubleshooting.md#eval-selftest-inconclusive) · <a id="eval-stage0-unproven"></a>[`eval-stage0-unproven`](../crew/docs/troubleshooting.md#eval-stage0-unproven) · <a id="evidence-bundle-invalid"></a>[`evidence-bundle-invalid`](../crew/docs/troubleshooting.md#evidence-bundle-invalid) · <a id="evidence-identity-unknown"></a>[`evidence-identity-unknown`](../crew/docs/troubleshooting.md#evidence-identity-unknown) · <a id="evidence-too-large"></a>[`evidence-too-large`](../crew/docs/troubleshooting.md#evidence-too-large) · <a id="evidence-unverified"></a>[`evidence-unverified`](../crew/docs/troubleshooting.md#evidence-unverified)
 
 <a id="execution-unknown"></a>[`execution-unknown`](../crew/docs/troubleshooting.md#execution-unknown) · <a id="failure-cause-newer"></a>[`failure-cause-newer`](../crew/docs/troubleshooting.md#failure-cause-newer) · <a id="fetch-rerun-blocked"></a>[`fetch-rerun-blocked`](../crew/docs/troubleshooting.md#fetch-rerun-blocked) · <a id="fetch-rerun-spent"></a>[`fetch-rerun-spent`](../crew/docs/troubleshooting.md#fetch-rerun-spent) · <a id="fetch-violation"></a>[`fetch-violation`](../crew/docs/troubleshooting.md#fetch-violation) · <a id="first-use-no-private-drive"></a>[`first-use-no-private-drive`](../crew/docs/troubleshooting.md#first-use-no-private-drive)
 

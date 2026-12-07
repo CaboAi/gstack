@@ -3488,9 +3488,14 @@ lines.
 **Meaning.** A conditional (base-red) PR or its fixer cannot ride this train.
 The train's policy has no `gates`, the fixer is missing or not at slot 1, two
 PRs declare `FIXES_BASE_RED`, the condition expired, or the fixer's own prefix
-T1 is red.
+T1 is red. `ready --fixes-base-red` also refuses up front, before writing a
+readiness record, when a key is one the configured gates can never report: a
+bare test name, an unknown workflow, a recorded-test key (`<workflow>:<id>`) on
+a gate with no `record`, or an out-of-range `command:<n>`.
 
-**Fix.** Seat the fixer at slot 1 of a train with gates and build again. A red
+**Fix.** For a refused key, copy the exact `red=` keys from the `PREFIX: T0`
+verdict line (use `--fixes-base-red-file`, one key per line, when a key holds a
+comma) and rerun `ready`. Otherwise, seat the fixer at slot 1 of a train with gates and build again. A red
 fixer prefix is the fixer lane's to repair; an expired condition is classified
 again by its lane ([ship-policy.md](../../docs/ship-policy.md#train-gates)).
 
@@ -4686,9 +4691,11 @@ result current for HEAD (or the one passed with `--pregate` is not current). A
 carry certifies the new head, so it never keeps the old tree's checks. Nothing
 was rewritten.
 
-**Fix.** Run `gstack-pregate` at HEAD (the remote tests stage when the policy
-requires it), then rerun `carry --pregate <pregate.json>`. `--dry-run` still
-reports eligibility without one ([ship-policy.md](../../docs/ship-policy.md#receipt-carry)).
+**Fix.** Run `gstack-pregate run --allow-repo-commands` at HEAD (the remote tests
+stage when the policy requires it), then rerun `carry --pregate <pregate.json>`
+— or pass `--allow-repo-commands` directly to `carry` as a shorthand to reuse a
+verified pregate at HEAD or refresh it in place. `--dry-run` still reports
+eligibility without one ([ship-policy.md](../../docs/ship-policy.md#receipt-carry)).
 
 <a id="receipt-git-too-old"></a>
 ### `RECEIPT_GIT_TOO_OLD`
@@ -4942,6 +4949,76 @@ its folder outside one), and add `## Stage 0` with `spent:`, `activation:`,
 is found or pick tasks where it applies; when the baseline is high, pick harder
 tasks. Never lower the bars. The rule is in
 [docs/TESTING_INTERNALS.md](../../docs/TESTING_INTERNALS.md#eval-loop-checks).
+
+<a id="eval-selftest-failed"></a>
+### `EVAL_SELFTEST_FAILED`
+
+**Meaning.** `gstack-eval-plan selftest` failed because the grader accepted a
+known-broken control fixture, rejected a known-gold control fixture, or left a
+pre-existing stale score file untouched instead of writing a fresh score; or
+`prereg --check` read a $500+ plan frozen on or after 2026-12-09 whose
+`selftest:` receipt is missing or did not pass.
+
+**Fix.** Repair the grader until it passes every `--pass` fixture and rejects
+every `--broken` fixture with exit 1 (or a fresh failing score file), then
+rerun `gstack-eval-plan selftest --out <receipt.json>` before paid API spend.
+
+<a id="eval-selftest-inconclusive"></a>
+### `EVAL_SELFTEST_INCONCLUSIVE`
+
+**Meaning.** `gstack-eval-plan selftest` could not verify the grader because a
+control run crashed (exit 126, 127, >=128, or non-1 exit), timed out, died by
+signal, emitted partial/truncated JSON, or referenced a missing fixture path.
+A crash or timeout is never counted as catching a broken fixture.
+
+**Fix.** Fix the grader command, timeout (`--timeout-ms`), output contract, or
+missing fixture path, and rerun `gstack-eval-plan selftest`.
+
+<a id="eval-aa-failed"></a>
+### `EVAL_AA_FAILED`
+
+**Meaning.** `gstack-eval-plan aa-noise` failed because identical A/A arms
+showed a statistically significant difference (`p < alpha`, false win) or
+measured noise floor met or exceeded the pre-declared MDD (`underpowered`); or
+`prereg --check` read a $500+ plan frozen on or after 2026-12-09 whose
+`aa-noise:` receipt is missing or did not pass.
+
+**Fix.** Fix harness bias or non-stationarity when A/A produces a false win, or
+increase sample size / lower variance until `noise_floor < mdd` before
+spending API budget.
+
+<a id="eval-aa-inconclusive"></a>
+### `EVAL_AA_INCONCLUSIVE`
+
+**Meaning.** `gstack-eval-plan aa-noise` could not estimate the noise floor
+because the input had too few interleaved microbenchmark pairs or independent
+same-arm sessions, reused session IDs (fixed-output reshuffling does not
+measure fresh-session variance), mismatched modes, or was marked incomplete.
+
+**Fix.** Collect independent fresh sessions with distinct `session_id` values
+(or interleaved microbenchmark pairs) and rerun `gstack-eval-plan aa-noise`.
+
+<a id="eval-grader-tampered"></a>
+### `EVAL_GRADER_TAMPERED`
+
+**Meaning.** `gstack-eval-plan verify-grader` detected tampering or mode drift
+in the read-only materialized grader directory: a modified, missing, or
+unlisted file, an unexpected symlink, writable permissions, or a manifest
+digest mismatch.
+
+**Fix.** Stop scoring immediately, inspect each `GRADER_VIOLATION:` line, and
+re-materialize from a clean trusted commit with
+`gstack-eval-plan verify-grader --materialize`.
+
+<a id="eval-grader-lock-invalid"></a>
+### `EVAL_GRADER_LOCK_INVALID`
+
+**Meaning.** `gstack-eval-plan verify-grader` received an invalid lockfile or
+materialize specification (empty glob match, escaping or broken symlink, path
+outside `--root`, non-empty `--out` without `--force`, or malformed lock JSON).
+
+**Fix.** Fix the `--files` patterns or paths and rerun
+`gstack-eval-plan verify-grader --materialize`.
 
 <a id="eval-quick-look-no-number"></a>
 ### `EVAL_QUICK_LOOK_NO_NUMBER`

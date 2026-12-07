@@ -537,7 +537,12 @@ The example above is the full run. The first `next` also takes `--kind`:
   (`GSTACK_CAPY=1`) that names no kind, is the lean run. The run is the `eng`
   phase alone with one native reviewer, whose prompt merges the CEO and Eng
   lenses (Design and DX only when scope detects them) and always asks "Any
-  outside terms, licences or rights involved?". Each lens is short: the eng
+  outside terms, licences or rights involved?". Its CEO lens also asks the
+  zero-LLM baseline question ("What does a deterministic (zero-LLM) baseline
+  get, and what measured delta justifies LLM latency and tokens?"), which the
+  CEO phase's native and outside prompts in `--full` and `--ceo-only` runs ask
+  too (`ZERO_LLM_BASELINE` in `lib/autoplan-prompts.ts`); `--kind fix` runs no
+  review, so it never asks. Each lens is short: the eng
   lens is a five-question brief plus plan-eng-review's 36-line checklist when
   the run is unattended or `--light`, the
   others a one-paragraph role and that skill's checklist (CEO 37 lines, design
@@ -578,6 +583,19 @@ The example above is the full run. The first `next` also takes `--kind`:
   one-paragraph role and the plan. Neither gets the review skill's own
   method, which only an interactive `/autoplan` session reads. Off Capy, and in an
   interactive session, the default stays full; `--ceo-only` stays its own run.
+
+**Picking `--kind feature`, `--full`, or an interactive discussion first.** Routine
+features use `--kind feature` (pass it explicitly off Capy, where `next` defaults to
+`--full`; all-docs plans auto-detect `--docs-only`). Escalate to `--full` for high-risk
+areas (money, auth, secrets, security boundaries, user data/storage/migrations, or
+merge/release gates), multi-area architectural rewrites, or one-way doors (default flips
+or trust-posture changes) — the controller sets `--full` in the brief and a lane that
+discovers a trigger escalates on its own (starting a fresh `--out` directory if a lean
+run already initialized `run.json`, since `next` reads `--full` only on a fresh `--out`,
+and verifying the replacement run is full before accepting its gate). When the problem statement or product direction
+is still open, run an interactive owner discussion (`/office-hours` or
+`/plan-ceo-review`) before writing a brief
+([crew/docs/captain.md](../crew/docs/captain.md#plan-before-build)).
 
 1. **Dispatch each `ATTEMPT:`.** The native voice is a subagent on the parent's
    own model given the prompt file; the outside voice is a subagent on another

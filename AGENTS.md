@@ -33,6 +33,7 @@ CLIs (`gstack-ios-qa-daemon`, `gstack-ios-qa-mint`, `gstack-ios-qa-regen`) are i
 | `/deslop-shared-libs` | build + review |
 | `/write-skill` | build + review |
 | `/test-audit` | build + review |
+| `/port` | build + review |
 | `/digital-twin` | build + review |
 | `/codex` | build + review |
 | `/claude-code` | build + review |
@@ -41,6 +42,7 @@ CLIs (`gstack-ios-qa-daemon`, `gstack-ios-qa-mint`, `gstack-ios-qa-regen`) are i
 | `/design-shotgun` | build + review |
 | `/design-html` | build + review |
 | `/design-motion` | build + review |
+| `/design-taste` | build + review |
 | `/devex-review` | build + review |
 | `/qa` | build + review |
 | `/qa-only` | build + review |
@@ -60,6 +62,7 @@ CLIs (`gstack-ios-qa-daemon`, `gstack-ios-qa-mint`, `gstack-ios-qa-regen`) are i
 | `/learn` | operational + memory |
 | `/retro` | operational + memory |
 | `/health` | operational + memory |
+| `/ci-audit` | operational + memory |
 | `/captain` | operational + memory |
 | `/benchmark` | operational + memory |
 | `/ubicloud` | operational + memory |

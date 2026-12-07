@@ -21,6 +21,7 @@ Install gstack, run skills, configure hosts, test browsers and iOS apps, connect
 | [Support tiers](support-tiers.md) | reference | Full support (macOS, Linux, Claude, OpenAI) vs minimal support (Windows, Gemini) and what each tier promises. |
 | [Skill deep dives](skills.md) | reference | Philosophy, workflows, and examples for every gstack skill, including review-bot triage. |
 | [Per-skill context bill](context-bill.md) | reference | Passive frontmatter, invoked body, full-run tokens (entry plus every section and in-skill reference), 10-turn and 25-turn cached re-read tokens, and counted eval deltas vs plain Opus for every shipped top-level skill. |
+| [Repo agent-prose bill (gstack-prose-bill)](prose-bill.md) | reference | Measure any repository's always-on, scoped, on-demand, and optional reference-doc agent prose footprint, flag static bloat, and enforce CI token budgets. |
 | [Releases and update channels](releases.md) | reference | Choose between `stable` and `main`, switch update channels, and upgrade gstack across hosts (maintainer release-cut runbook lives in [`crew/docs/release-cut.md`](../crew/docs/release-cut.md)). |
 | [Weekly "Three things that changed" digest](weekly/README.md) | reference | Plain-English weekly highlights of user-visible gstack changes and format rules for `docs/weekly/`. |
 | [Troubleshooting gstack messages](troubleshooting.md) | reference | Quick answers, doctor checks, setup, browser, Windows, and everyday skill messages (crew, pre-gate, ship-queue, and field-wave codes live in [`crew/docs/troubleshooting.md`](../crew/docs/troubleshooting.md)). |
@@ -44,6 +45,8 @@ Install gstack, run skills, configure hosts, test browsers and iOS apps, connect
 | [Run a human playtest](howto-run-human-playtests.md) | how-to | Design and run human playtests for games and first-run app screens without order bias. |
 | [QA without a webpage](qa-without-a-webpage.md) | how-to | Run `/qa` and `/qa-only` against CLIs, APIs, background jobs, workers, and webhooks with no browser. |
 | [Headless E2E & local digital twins](digital-twin.md) | how-to | Build contract-checked local API fakes with `/digital-twin`, run `bin/gstack-e2e-receipt` with loopback-only URL guards, and opt into `.gstack/e2e.json`. |
+| [CI & GitHub Actions audit](ci-audit.md) | how-to | Run offline GitHub Actions workflow, runner pricing, concurrency, CI script, and VM default audits with `/ci-audit` and `bin/gstack-ci-audit`. |
+| [Incremental porting & rewrite orchestration](port.md) | how-to | Plan capped migration slices, gate slice PRs, track trunk drift, verify base syncs, and run isolated mutation audits with `/port` and `bin/gstack-port`. |
 | [QA deadlines](reference-qa-deadlines.md) | reference | Command interface, time budgets, and exit behavior for bounded exploratory QA (`gstack-qa-deadline`). |
 | [Domain skills (fallback browser)](domain-skills.md) | how-to | Save and reuse per-site markdown notes and raw CDP escape hatches in gstack's fallback `$B` browser engine across sessions. |
 | [Remote browser access](REMOTE_BROWSER_ACCESS.md) | how-to | Pair a remote agent with a live GStack Browser session via `/pair-agent`, including connection flow and scopes. |

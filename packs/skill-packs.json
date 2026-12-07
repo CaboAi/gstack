@@ -27,6 +27,7 @@
         "design-motion",
         "design-review",
         "design-shotgun",
+        "design-taste",
         "plan-design-review"
       ]
     },
@@ -70,6 +71,7 @@
         "benchmark",
         "benchmark-models",
         "captain",
+        "ci-audit",
         "context-restore",
         "context-save",
         "eval-plan",
@@ -94,6 +96,7 @@
         "make-pdf",
         "plan-devex-review",
         "plan-tune",
+        "port",
         "qa-only",
         "spec",
         "test-audit",
