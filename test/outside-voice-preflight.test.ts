@@ -24,7 +24,7 @@ test('adversarial outside failures retain the required native pass without dupli
       expect(preflight).toMatch(/(?:do not dispatch a duplicate|without duplicating it)/);
       expect(preflight).not.toMatch(/fall(?:ing)? back to (?:a|the) .*subagent/i);
       const output = generateAdversarialStep(ctx);
-      expect(output).toContain(skillName === 'ship' ? 'adversarial subagent (on `DISPATCH: adversarial-native`)' : 'edge-case audit (inline on small low-risk diffs; subagent otherwise)');
+      expect(output).toContain(skillName === 'ship' ? 'adversarial subagent (on `DISPATCH: adversarial-native`)' : 'edge-case audit (inline by default; subagent on --army)');
       expectMentions(output, [skillName === 'ship' ? ['native', 'follows', 'DISPATCH'] : ['do not', 'dispatch', 'retain']], 'output');
       expect(output.match(skillName === 'ship' ? /A dispatched native pass runs once either way; outside output cannot complete it\./g : /Retain the required native pass without duplicating it; it cannot complete outside coverage\./g)).toHaveLength(2);
       expect(output).not.toContain("Use the caller's fallback");
@@ -71,10 +71,11 @@ test('CEO and Eng describe the actual disabled route and completion validator', 
       const prompt = output.slice(output.lastIndexOf('\n"', promptEnd) + 1, promptEnd);
       expect(prompt.startsWith('"')).toBe(true);
       expect(prompt.split('\n')[0]).toContain('.claude/skills/');
-      expect(prompt).toContain('Write Recommendation: <action> because <specific reason>');
+      expect(prompt).toContain('Write Recommendation: <action> because <specific reason> on its own line directly above `VERDICT:`');
       expect(prompt).toContain(OUTSIDE_VERDICT_REQUEST);
       expectMentions(prompt, [['no', 'findings', 'explain']], 'prompt');
       const invocation = outsideVoiceInvocation(ctx);
+      expect(invocation).toContain('standalone Recommendation line directly above `VERDICT:`');
       expect(invocation).toContain('missing Recommendation: <action> because <reason> markers');
       expect(invocation).not.toContain('score/severity/completion');
       if (skillName === 'plan-eng-review') {

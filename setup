@@ -59,6 +59,9 @@ Options:
   --refresh-registered
                     Refresh every install registered for this checkout (what
                     /gstack-upgrade runs), then print one row per install.
+  --init-notes <dir>
+                    Create a non-destructive 10-line Owner Card and plain notes/
+                    starter in <state-root> and <dir>/notes/ (docs/plain-notes.md).
   -y, --yes         Auto-install pinned, checksum-verified Bun into
                     ~/.local/share/gstack-bun/<version> (linked into
                     ~/.local/bin) when Bun is missing or below the security
@@ -78,8 +81,8 @@ Claude Code hooks (docs/skill-routing-and-contracts.md):
                     Run /careful's destructive-command check before every
                     Bash and PowerShell call (PreToolUse). Saved as
                     destructive_guard.
-                    skill_contracts and destructive_guard are on by default;
-                    skill_routing is off by default (flag, env, or config).
+                    destructive_guard is on by default; skill_routing and
+                    skill_contracts are off by default (flag, env, or config).
   --ceo-review-gate / --no-ceo-review-gate
                     After /plan-ceo-review loads, block its final stop (and a
                     review subagent's) until the output file ranks the top
@@ -127,6 +130,7 @@ Examples:
   ./setup --host codex --model gpt-5.6-sol
   ./setup --claude-model claude-opus-4-8   # Opus 4.8 overlay for Claude skills
   ./setup --status                 # what is installed, where, at which version
+  ./setup --init-notes ~/my-app    # scaffold Owner Card + plain notes/ in a project
   ./setup --team                   # team mode for a shared repo
   ./setup --no-prefix              # use short slash-command names
 
@@ -256,11 +260,12 @@ ADD_INCLUDE_SET=0
 REFRESH_REGISTERED=0
 HOST_FLAG_SET=0
 YES_INSTALL_BUN=0
+INIT_NOTES_DIR=""; INIT_NOTES_SET=0; NO_BROWSER_SET=0; HARNESS_AUTO_FLAG_SET=0
 HARNESS_AUTO=1; [ "${GSTACK_HARNESS_AUTO:-1}" = 0 ] && HARNESS_AUTO=0
 # Reject unknown options before anything is written, with the closest flag.
 _setup_unknown_option() {
   local bad="$1" next="${2:-}" best="" best_d=99 flag d value=""
-  for flag in --host --model --claude-model --loadout --pack --include --add-include --global --local --prefix --no-prefix --team --no-team \
+  for flag in --host --model --claude-model --loadout --pack --include --add-include --init-notes --global --local --prefix --no-prefix --team --no-team \
     --plan-tune-hooks --no-plan-tune-hooks --timeline-stop-hook --no-timeline-stop-hook \
     --skill-routing --no-skill-routing --skill-contracts --no-skill-contracts --destructive-guard --no-destructive-guard \
     --ceo-review-gate --no-ceo-review-gate --autoplan-gate --no-autoplan-gate \
@@ -278,7 +283,7 @@ _setup_unknown_option() {
     if [ "$d" -lt "$best_d" ]; then best_d="$d"; best="$flag"; fi
   done
   echo "Unknown option: $bad — nothing was installed or changed." >&2
-  case "$best" in --host|--model|--claude-model|--loadout|--pack|--include|--add-include) case "$next" in ''|-*) ;; *) value=" $next" ;; esac ;; esac
+  case "$best" in --host|--model|--claude-model|--loadout|--pack|--include|--add-include|--init-notes) case "$next" in ''|-*) ;; *) value=" $next" ;; esac ;; esac
   if [ "$best_d" -le 3 ]; then
     echo "Did you mean: ./setup $best$value" >&2
   fi
@@ -327,9 +332,11 @@ while [ $# -gt 0 ]; do
     --autoplan-gate)       AUTOPLAN_GATE_MODE="on"; shift ;;
     --no-autoplan-gate)    AUTOPLAN_GATE_MODE="off"; shift ;;
     --autoplan-gate=*)     AUTOPLAN_GATE_MODE="${1#--autoplan-gate=}"; shift ;;
+    --init-notes) [ "$#" -lt 2 ] || [ -z "$2" ] && echo "Missing value for --init-notes (expected a project directory)" >&2 && exit 1; INIT_NOTES_DIR="$2"; INIT_NOTES_SET=1; shift 2 ;;
+    --init-notes=*) INIT_NOTES_DIR="${1#--init-notes=}"; [ -z "$INIT_NOTES_DIR" ] && echo "Missing value for --init-notes (expected a project directory)" >&2 && exit 1; INIT_NOTES_SET=1; shift ;;
     --refresh-registered) REFRESH_REGISTERED=1; shift ;;
-    --no-browser) export GSTACK_SKIP_PLAYWRIGHT=1 GSTACK_SKIP_FONTS=1; shift ;;
-    --no-harness-auto) HARNESS_AUTO=0; shift ;;
+    --no-browser) export GSTACK_SKIP_PLAYWRIGHT=1 GSTACK_SKIP_FONTS=1; NO_BROWSER_SET=1; shift ;;
+    --no-harness-auto) HARNESS_AUTO=0; HARNESS_AUTO_FLAG_SET=1; shift ;;
     -y|--yes) YES_INSTALL_BUN=1; shift ;;
     -q|--quiet) QUIET=1; shift ;;
     *) _setup_unknown_option "$@"; exit 2 ;;
@@ -341,6 +348,7 @@ done
 case "$HOST" in
   claude|codex|kiro|factory|opencode|cursor|copilot|agy|gemini|openclaw|hermes|auto) ;;
   slate)
+    [ "$INIT_NOTES_SET" -eq 1 ] && { echo "--init-notes cannot be combined with informational-only --host slate; run ./setup --init-notes <dir> directly — nothing was installed or changed." >&2; exit 1; }
     echo ""
     echo "Slate is not yet a first-class install target (docs/designs/SLATE_HOST.md —"
     echo "blocked on the host-config refactor). Slate discovers skills from"
@@ -351,6 +359,7 @@ case "$HOST" in
     echo ""
     exit 0 ;;
   gbrain)
+    [ "$INIT_NOTES_SET" -eq 1 ] && { echo "--init-notes cannot be combined with informational-only --host gbrain; run ./setup --init-notes <dir> directly — nothing was installed or changed." >&2; exit 1; }
     echo ""
     echo "GBrain is a mod for gstack — it makes coding skills brain-aware."
     echo "GBrain generates brain-enhanced skill variants that search your brain"
@@ -366,6 +375,16 @@ case "$HOST" in
   *)
     echo "Unknown --host value: $HOST — nothing was installed or changed. Expected one of: claude (default), codex, kiro, factory, opencode, cursor, copilot, agy (alias antigravity), gemini (alias gemini-cli), slate, openclaw, hermes, gbrain, or auto. Tiers: ./setup --help" >&2; exit 1 ;;
 esac
+
+if [ "$INIT_NOTES_SET" -eq 1 ]; then
+  if [ ! -d "$INIT_NOTES_DIR" ]; then echo "gstack-notes-init: project directory does not exist: $INIT_NOTES_DIR — nothing was installed or changed." >&2; exit 1; fi
+  if [ "$((HOST_FLAG_SET + LOCAL_INSTALL + GLOBAL_INSTALL + SKILL_PREFIX_FLAG + TEAM_MODE + NO_TEAM_MODE + MODEL_OVERRIDE_SET + CLAUDE_MODEL_SET + LOADOUT_SET + PACK_SET + INCLUDE_SET + ADD_INCLUDE_SET + REFRESH_REGISTERED + YES_INSTALL_BUN + NO_BROWSER_SET + HARNESS_AUTO_FLAG_SET))" -eq 0 ] \
+     && [ -z "$PLAN_TUNE_HOOKS_MODE$TIMELINE_STOP_HOOK_MODE$SKILL_ROUTING_MODE$SKILL_CONTRACTS_MODE$DESTRUCTIVE_GUARD_MODE$CEO_REVIEW_GATE_MODE$AUTOPLAN_GATE_MODE" ]; then
+    _INIT_DIR="$(cd "$(dirname "$0")" && pwd)"
+    _init_args=(--project "$INIT_NOTES_DIR"); [ "$QUIET" -eq 1 ] && _init_args+=(--quiet)
+    exec bash "$_INIT_DIR/bin/gstack-notes-init" "${_init_args[@]}"
+  fi
+fi
 
 IS_WINDOWS=0
 case "$(uname -s 2>/dev/null || true)" in
@@ -1001,6 +1020,11 @@ SOURCE_GSTACK_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 # One state root for everything setup writes (bin/gstack-state-root.sh, docs/state-root.md).
 . "$SOURCE_GSTACK_DIR/bin/gstack-state-root.sh" 2>/dev/null || { echo "$0: cannot resolve the gstack state root: $SOURCE_GSTACK_DIR/bin/gstack-state-root.sh is missing. fix: reinstall with ./setup or /gstack-upgrade (docs/state-root.md)" >&2; exit 1; }
 gstack_state_root_select; GSTACK_STATE_ROOT="$_gstack_sr_root"
+_setup_run_notes_init() {
+  [ -f "$SOURCE_GSTACK_DIR/bin/gstack-notes-init" ] || return 0
+  local _na=(--from-setup); [ "$INIT_NOTES_SET" -eq 1 ] && _na+=(--project "$INIT_NOTES_DIR"); [ "$QUIET" -eq 1 ] && _na+=(--quiet)
+  GSTACK_STATE_ROOT="$GSTACK_STATE_ROOT" bash "$SOURCE_GSTACK_DIR/bin/gstack-notes-init" "${_na[@]}" || { [ "$INIT_NOTES_SET" -eq 1 ] && return 1; echo "  warning: starter notes initialization failed (non-fatal)" >&2; }
+}
 . "$SOURCE_GSTACK_DIR/bin/gstack-path-spelling.sh" || { echo "$0: $SOURCE_GSTACK_DIR/bin/gstack-path-spelling.sh is missing. fix: reinstall from a fresh clone" >&2; exit 1; }
 . "$SOURCE_GSTACK_DIR/bin/gstack-skill-name.sh" || { echo "$0: $SOURCE_GSTACK_DIR/bin/gstack-skill-name.sh is missing. fix: reinstall from a fresh clone" >&2; exit 1; }
 . "$SOURCE_GSTACK_DIR/bin/gstack-claude-root.sh" || { echo "$0: $SOURCE_GSTACK_DIR/bin/gstack-claude-root.sh is missing. fix: reinstall from a fresh clone" >&2; exit 1; }
@@ -1362,6 +1386,8 @@ EOF
   if [ "$_rf_disabled" != " " ]; then
     echo "  disabled skills (not registered on any host):$_rf_disabled"
   fi
+  if [ "$_RF_FAILED" -eq 0 ]; then _setup_run_notes_init || _RF_FAILED=1
+  elif [ "$INIT_NOTES_SET" -eq 1 ]; then echo "  project notes not initialized because a refresh failed; run ./setup --init-notes $INIT_NOTES_DIR" >&2; fi
   _setup_ready_line < "$_RF_SUMMARY"
   rm -f "$_RF_SUMMARY"
   exit "$_RF_FAILED"
@@ -3238,6 +3264,7 @@ if [ -n "$INSTALL_HARNESS" ]; then
   _HARNESS_DEST="$(printf '%s\n' "$_HARNESS_JSON" | sed -n 's/.*"dest":"\([^"]*\)".*/\1/p')"
   _setup_arm_publish "$INSTALL_HARNESS" global - "$_HARNESS_DEST" "$SOURCE_GSTACK_DIR" - -
   log "$(printf '%s\n' "$_HARNESS_JSON" | sed -n 's/.*"receipt":"\([^"]*\)".*/\1/p')"
+  _setup_run_notes_init || exit 1
   _setup_print_summary
   [ "$_HARNESS_RC" -eq 4 ] && exit 4
   printf '%s' "$_SETUP_ROWS" | _setup_ready_line
@@ -5032,6 +5059,7 @@ if [ -n "$_MIGRATION_FAILED" ]; then
 elif [ "$CURRENT_VERSION" != "unknown" ]; then
   echo "$CURRENT_VERSION" > "$MIGRATION_MARKER"
 fi
+_setup_run_notes_init || exit 1
 
 # 9. First-time welcome + legacy cleanup
 if [ ! -f "$HOME/.gstack/.welcome-seen" ]; then
@@ -5739,10 +5767,15 @@ _skill_hook_gate() {
   if [ -n "${CODEX_HOOKS_FILE:-}" ]; then _codex_hook_gate "$key" "$decision" "$src"; fi
   [ -x "$SETTINGS_HOOK" ] || return 0
   if [ "$decision" = "off" ] || [ "$NO_TEAM_MODE" -eq 1 ]; then
-    local rc=0
-    "$SETTINGS_HOOK" remove-source --source "$source" >/dev/null 2>&1 || rc=$?
+    local rc=0 rem_out=""
+    rem_out=$("$SETTINGS_HOOK" remove-source --source "$source" 2>&1) || rc=$?
     if [ "$rc" -ne 0 ]; then
       log "  warning: could not remove gstack's $event hook ($source) (exit $rc) — rerun: $SETTINGS_HOOK remove-source --source $source"
+    elif [ "$key" = "skill_contracts" ] && [ "$src" = "default" ] && [ "$NO_TEAM_MODE" -eq 0 ]; then
+      case "$rem_out" in
+        *"OK: removed 0 "*) ;;
+        *"OK: removed "*) _HOOKS_DEFAULT_OFF_REMOVED="$_HOOKS_DEFAULT_OFF_REMOVED $key" ;;
+      esac
     fi
     return 0
   fi
@@ -5764,7 +5797,7 @@ _skill_hook_gate() {
   done
 }
 # ─── Codex hooks (GST-3172) ──────────────────────────────────────────────────
-# Registers three Codex hooks by default (four with skill_routing on) in ${CODEX_HOME:-~/.codex}/hooks.json
+# Registers two Codex hooks by default (four with skill_routing and skill_contracts on) in ${CODEX_HOME:-~/.codex}/hooks.json
 # (docs/skill-routing-and-contracts.md#codex): skill_routing (UserPromptSubmit),
 # skill_contracts (Stop, GST-3173), destructive_guard (PreToolUse on Bash) and
 # freeze (PreToolUse on apply_patch, active only while /freeze is set), each in its own matcher group with
@@ -5795,11 +5828,79 @@ CODEX_ROUTE_HOOK="$(_hook_command_path hosts/codex/hooks/codex-skill-route-hook 
 CODEX_GUARD_HOOK="$(_hook_command_path hosts/codex/hooks/codex-destructive-guard-hook "$CODEX_GSTACK" || true)"
 CODEX_FREEZE_HOOK="$(_hook_command_path hosts/codex/hooks/codex-freeze-hook "$CODEX_GSTACK" || true)"
 CODEX_CONTRACT_HOOK="$(_hook_command_path hosts/codex/hooks/codex-skill-contract-stop-hook "$CODEX_GSTACK" || true)"
+# Native Windows Codex (0.170+) runs hooks.json commandWindows through the
+# session PowerShell (pwsh.exe or powershell.exe -NoProfile -Command). Build a
+# plain, human-readable call using PowerShell single-quoted literals (no base64
+# -EncodedCommand): single quotes disable variable/env/backtick expansion and
+# doubling all five PowerShell single-quote delimiters (ASCII ' plus Unicode
+# U+2018..U+201B) prevents injection on paths with spaces or metacharacters.
+# Prefer Git for Windows' wrapper (<root>/bin/bash.exe) over raw usr/bin/bash.exe
+# so Git sets MSYSTEM, HOME, and prepends its Unix tools to PATH automatically;
+# for standalone MSYS2/Cygwin bash without a wrapper, prepend shell_bin to PATH.
+_codex_windows_hook_command() {
+  local bash_path="$1" hook_path="$2" shell_bin="${3:-}" bun_bin="${4:-}"
+  MSYS_NO_PATHCONV=1 \
+  MSYS2_ARG_CONV_EXCL='*' \
+  MSYS2_ENV_CONV_EXCL='GSTACK_CODEX_BASH;GSTACK_CODEX_HOOK;GSTACK_CODEX_SHELL_BIN;GSTACK_CODEX_BUN_BIN' \
+  GSTACK_CODEX_BASH="$bash_path" \
+  GSTACK_CODEX_HOOK="$hook_path" \
+  GSTACK_CODEX_SHELL_BIN="$shell_bin" \
+  GSTACK_CODEX_BUN_BIN="$bun_bin" \
+    bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" -e '
+      const fs = require("fs");
+      const fail = (why) => { process.stderr.write(why + "\n"); process.exit(1); };
+      const norm = (p) => String(p || "").replace(/\r$/, "").split(String.fromCharCode(92)).join("/");
+      const bad = /[\x00-\x1f\x7f"\u0085\u2028\u2029]/;
+      const isDrive = (p) => /^[A-Za-z]:\/.+/.test(p) && !/\/$/.test(p) && !bad.test(p);
+      const isPathDir = (p) => isDrive(p) && !p.includes(";");
+      const isWsl = (p) => /\/(?:windows\/(?:system32|sysnative)|microsoft\/windowsapps)\//i.test(p);
+      const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+      const q = String.fromCharCode(39);
+      const psLit = (v) => q + v.replace(/[\x27\u2018\u2019\u201a\u201b]/g, (c) => c + c) + q;
+      let bash = norm(process.env.GSTACK_CODEX_BASH);
+      const script = norm(process.env.GSTACK_CODEX_HOOK);
+      const shellBin = norm(process.env.GSTACK_CODEX_SHELL_BIN).replace(/\/+$/, "");
+      const bunBin = norm(process.env.GSTACK_CODEX_BUN_BIN).replace(/\/+$/, "");
+      if (!isDrive(bash)) fail("invalid bash path: " + bash);
+      if (!isDrive(script)) fail("invalid hook path: " + script);
+      if (!/\.exe$/i.test(bash) && isFile(bash + ".exe")) bash += ".exe";
+      if (isWsl(bash)) fail("refusing WSL launcher: " + bash);
+      if (!isFile(bash)) fail("bash executable missing: " + bash);
+      if (bunBin && !isPathDir(bunBin)) fail("invalid bun bin dir: " + bunBin);
+      let useWrapper = false;
+      const usrMatch = /^([A-Za-z]:(?:\/.*)?)\/usr\/bin\/bash\.exe$/i.exec(bash);
+      const binMatch = /^([A-Za-z]:(?:\/.*)?)\/bin\/bash\.exe$/i.exec(bash);
+      if (usrMatch) {
+        const wrapper = usrMatch[1] + "/bin/bash.exe";
+        if (!isWsl(wrapper) && isFile(wrapper)) { bash = wrapper; useWrapper = true; }
+      } else if (binMatch && isFile(binMatch[1] + "/usr/bin/bash.exe")) {
+        useWrapper = true;
+      }
+      const pathEntries = [];
+      const addPath = (dir) => {
+        if (!pathEntries.some((e) => e.toLowerCase() === dir.toLowerCase())) pathEntries.push(dir);
+      };
+      if (!useWrapper) {
+        const binDir = shellBin ? shellBin : bash.slice(0, bash.lastIndexOf("/"));
+        if (!isPathDir(binDir)) fail("invalid shell bin dir: " + binDir);
+        addPath(binDir);
+      }
+      if (bunBin) addPath(bunBin);
+      const call = "& " + psLit(bash) + " --noprofile --norc -- " + psLit(script);
+      if (pathEntries.length > 0) {
+        process.stdout.write("$env:PATH = " + psLit(pathEntries.join(";") + ";") + " + $env:PATH; " + call + "\n");
+      } else {
+        process.stdout.write(call + "\n");
+      }
+    '
+}
 # _codex_hook_gate KEY DECISION SOURCE_OF_DECISION — called from _skill_hook_gate
 # with the decision it resolved, so both hosts follow one switch (D1), and for
 # freeze (PreToolUse on apply_patch, active only while /freeze is set).
 _codex_hook_gate() {
   local key="$1" decision="$2" src="$3" event cmd source timeout matcher out
+  local windows_bash windows_hook windows_shell_bin windows_bun_dir windows_command
+  local windows_args=()
   case "$key" in
     skill_routing) event=UserPromptSubmit; cmd="$CODEX_ROUTE_HOOK"; source=gstack-skill-route; timeout=5; matcher="" ;;
     destructive_guard) event=PreToolUse; cmd="$CODEX_GUARD_HOOK"; source=gstack-destructive-guard; timeout=10; matcher=Bash ;;
@@ -5809,8 +5910,17 @@ _codex_hook_gate() {
   esac
   if [ "$decision" = "off" ] || [ "$NO_TEAM_MODE" -eq 1 ]; then
     [ -f "$CODEX_HOOKS_FILE" ] || return 0
-    GSTACK_HOOKS_FORMAT=codex GSTACK_SETTINGS_FILE="$CODEX_HOOKS_FILE" "$CODEX_SETTINGS_HOOK" remove-source --source "$source" >/dev/null \
-      || log "  warning: could not remove gstack's Codex $event hook from $CODEX_HOOKS_FILE"
+    local _cx_rem=""
+    if _cx_rem=$(GSTACK_HOOKS_FORMAT=codex GSTACK_SETTINGS_FILE="$CODEX_HOOKS_FILE" "$CODEX_SETTINGS_HOOK" remove-source --source "$source" 2>&1); then
+      if [ "$key" = "skill_contracts" ] && [ "$src" = "default" ] && [ "$NO_TEAM_MODE" -eq 0 ]; then
+        case "$_cx_rem" in
+          *"OK: removed 0 "*) ;;
+          *"OK: removed "*) _HOOKS_DEFAULT_OFF_REMOVED="$_HOOKS_DEFAULT_OFF_REMOVED $key" ;;
+        esac
+      fi
+    else
+      log "  warning: could not remove gstack's Codex $event hook from $CODEX_HOOKS_FILE${_cx_rem:+ ($_cx_rem)}"
+    fi
     return 0
   fi
   [ "$CODEX_HOOKS_READY" -eq 1 ] || return 0
@@ -5818,8 +5928,47 @@ _codex_hook_gate() {
     log "  Codex $event hook not registered: $CODEX_GSTACK/hosts/codex/hooks is missing or does not parse"
     return 0
   fi
+  if [ "${IS_WINDOWS:-0}" -eq 1 ]; then
+    if [ -z "${BASH:-}" ] || ! command -v cygpath >/dev/null 2>&1; then
+      log "  Codex $event hook not registered: setup could not resolve the Git Bash executable"
+      return 0
+    fi
+    local _cyg_bash="$BASH" _cyg_cmd="$cmd"
+    case "$_cyg_bash" in -*) _cyg_bash="./$_cyg_bash" ;; esac
+    case "$_cyg_cmd" in -*) _cyg_cmd="./$_cyg_cmd" ;; esac
+    windows_bash="$(cygpath -am "$_cyg_bash" 2>/dev/null)" || windows_bash=""
+    windows_hook="$(cygpath -am "$_cyg_cmd" 2>/dev/null)" || windows_hook=""
+    windows_shell_bin="$(cygpath -am /usr/bin 2>/dev/null)" || windows_shell_bin=""
+    windows_bash="${windows_bash%$'\r'}"
+    windows_hook="${windows_hook%$'\r'}"
+    windows_shell_bin="${windows_shell_bin%$'\r'}"
+    if [ -z "$windows_bash" ] || { [ ! -x "$windows_bash" ] && [ ! -x "${windows_bash}.exe" ]; }; then
+      log "  Codex $event hook not registered: setup could not resolve the Git Bash executable ($BASH -> $windows_bash)"
+      return 0
+    fi
+    if [ -z "$windows_hook" ]; then
+      log "  Codex $event hook not registered: setup could not resolve the Windows hook path"
+      return 0
+    fi
+    local _bun_exe _cyg_bun_dir _win_err=""
+    windows_bun_dir=""
+    _bun_exe="$(command -v bun 2>/dev/null || true)"
+    if [ -n "$_bun_exe" ]; then
+      _cyg_bun_dir="$(dirname "$_bun_exe")"
+      case "$_cyg_bun_dir" in -*) _cyg_bun_dir="./$_cyg_bun_dir" ;; esac
+      windows_bun_dir="$(cygpath -am "$_cyg_bun_dir" 2>/dev/null)" || windows_bun_dir=""
+      windows_bun_dir="${windows_bun_dir%$'\r'}"
+    fi
+    if ! windows_command="$(_codex_windows_hook_command "$windows_bash" "$windows_hook" "$windows_shell_bin" "$windows_bun_dir" 2>/dev/null)"; then
+      _win_err="$(_codex_windows_hook_command "$windows_bash" "$windows_hook" "$windows_shell_bin" "$windows_bun_dir" 2>&1 >/dev/null || true)"
+      log "  Codex $event hook not registered: setup could not build a Windows launcher ($(printf '%s\n' "$_win_err" | head -1))"
+      return 0
+    fi
+    windows_command="${windows_command%$'\r'}"
+    windows_args=(--command-windows "$windows_command")
+  fi
   if out=$(GSTACK_HOOKS_FORMAT=codex GSTACK_SETTINGS_FILE="$CODEX_HOOKS_FILE" "$CODEX_SETTINGS_HOOK" ensure-event --event "$event" \
-        --command "$cmd" --source "$source" --timeout "$timeout" ${matcher:+--matcher "$matcher"} 2>&1); then
+        --command "$cmd" --source "$source" --timeout "$timeout" ${matcher:+--matcher "$matcher"} ${windows_args[@]+"${windows_args[@]}"} 2>&1); then
     case "$out" in
       *unchanged*) : ;;
       *) _CODEX_HOOKS_CHANGED=1
@@ -5835,6 +5984,7 @@ _codex_hook_gate() {
 }
 
 _HOOKS_ON_BY_DEFAULT=""
+_HOOKS_DEFAULT_OFF_REMOVED=""
 SKILL_ROUTE_BIN="$(_bun_path "$SOURCE_GSTACK_DIR/bin/gstack-skill-route")"
 SKILL_ROUTE_HOOK="$(_hook_command_path hosts/claude/hooks/skill-route-hook || true)"
 SKILL_CONTRACT_HOOK="$(_hook_command_path hosts/claude/hooks/skill-contract-stop-hook || true)"
@@ -5873,11 +6023,20 @@ _HOOKS_NOTICE_MARKER="$GSTACK_STATE_ROOT/.hooks-on-by-default-notice"
 if [ -n "$_HOOKS_ON_BY_DEFAULT" ] && [ "$QUIET" -eq 0 ] && [ ! -e "$_HOOKS_NOTICE_MARKER" ]; then
   log ""
   log "gstack's helper hooks are now on by default. This run turned on:$_HOOKS_ON_BY_DEFAULT"
-  log "  skill_contracts: a skill with required steps (/review's specialist reviewers) is held once if it stops without them"
   log "  destructive_guard: rm -rf, DROP TABLE, force-push and the like ask before they run"
-  log "  Turn one off: gstack-config set <name> off (takes effect on the next prompt), or ./setup --no-skill-contracts, --no-destructive-guard."
+  log "  Turn one off: gstack-config set <name> off (takes effect on the next prompt), or ./setup --no-destructive-guard."
+  log "  Optional hooks (off by default): ./setup --skill-contracts, ./setup --skill-routing"
   log "  Docs: docs/skill-routing-and-contracts.md"
   mkdir -p "$GSTACK_STATE_ROOT" 2>/dev/null && : > "$_HOOKS_NOTICE_MARKER" 2>/dev/null || true
+fi
+_SKILL_CONTRACTS_OFF_MARKER="$GSTACK_STATE_ROOT/.skill-contracts-default-off-notice"
+if [ -n "$_HOOKS_DEFAULT_OFF_REMOVED" ] && [ "$QUIET" -eq 0 ] && [ ! -e "$_SKILL_CONTRACTS_OFF_MARKER" ]; then
+  log ""
+  log "Note: skill_contracts (Stop hook) is now off by default, and its previous default registration was removed."
+  log "  Opt back in anytime: ./setup --skill-contracts (Claude Code) or ./setup --host codex --skill-contracts (Codex)."
+  log "  Offline check remains available: gstack-skill-contract check"
+  log "  Docs: docs/skill-routing-and-contracts.md"
+  mkdir -p "$GSTACK_STATE_ROOT" 2>/dev/null && : > "$_SKILL_CONTRACTS_OFF_MARKER" 2>/dev/null || true
 fi
 # Both skill gates register HOOK_TIMEOUT_S from lib/skill-gates.ts, the longest
 # gate deadline plus a margin (GST-1615): Claude Code kills a hook at its

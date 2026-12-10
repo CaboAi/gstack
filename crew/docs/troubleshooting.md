@@ -280,7 +280,7 @@ whose Plan line differs from the PR body's current line.
 **Meaning.** The play spec JSON misses one of the ten parts every ask to play or try a build carries (links, device and setup with its `target`, what it is, how to start with its numbered `steps`, controls, how long, what we want to learn, how to report back, known quirks, reply word), or a step writes on the owner's real setup with no `approved_write` naming his approval, or the spec has no `task` (one user task finished start to finish) or not exactly one link marked `"install": true` (the route the owner gets this build from), or a link, the setup, how to start, a step, the task or the target names the machine running the check (`localhost`, a `.localhost` name, `127.x.x.x`, `0.0.0.0`, `[::1]`, `host.docker.internal`), a local substitute for the delivered build, or a web build's `full_house` is missing, malformed, or names a state or waiver file that can't be read or parsed (paths are relative to the play spec). The line names each missing part and field. Exit 3. **Fix.** Fill them in ([first-use-check.md](../../docs/first-use-check.md#play-spec)); "none" is a fine value for known quirks and for a step's writes. Run a step that writes on a realistic copy, or get the owner's lettered approval for that write first. Point every link and step at the delivered build's own route: its deployed URL, its TestFlight or store invite, or its invite link.
 
 <a id="first-use-same-family"></a>
-### `gstack-first-use start|record|predict: ... (FIRST_USE_SAME_FAMILY)`
+### `gstack-first-use start|record|predict|visual-gate: ... (FIRST_USE_SAME_FAMILY)`
 
 **Meaning.** The check needs an agent from a different model family than the one that built the app. The builder and checker are the same family, a family could not be read from the model id, or `--by` on a result or prediction is not the run's checker family. Exit 3. **Fix.** Pass full `provider/model` ids from different families, and let only the checker record results.
 
@@ -297,7 +297,7 @@ whose Plan line differs from the PR body's current line.
 <a id="first-use-refused"></a>
 ### `gstack-first-use check|message: ... (FIRST_USE_REFUSED)`
 
-**Meaning.** The build has not cleared its first-use check, so `message` prints no try-it message and `check` prints no `FIRST_USE: pass` line. The detail lists every reason: `build_mismatch`, `source_changed` (the day-one rows or the owner's quotes changed), `source_missing`, `try_text_changed`, `step_<n>_not_played`, `step_<n>_broken`, `step_<n>_wrong`, `step_<n>_needs_lookup` (the step asks the owner for something an agent could look up or do), `step_<n>_thin` (only for a day-one action, which comes from the owner's words, or the one user task, which must finish start to finish), `step_<n>_evidence_stale`, `link_unchecked`, `link_down`, `link_stale` (over 15 minutes old), `no_predicted_score`, `record_unreadable`, and for a play spec with crowded screens `full_house_unchecked` (no layout receipt for this build and these frozen state and waiver files), `full_house_open` (cut-off or overlapping text at the declared limits) and `full_house_incomplete` (a state or viewport wasn't measured; the reason names its app-profile code). Exit 3. **Fix.** Fix the build or the step and replay it, rerun `links` right before sending, run `gstack-first-use layout --run <dir>` after fixing a crowded screen, or start a new run for a new build, changed day-one rows or changed quotes.
+**Meaning.** The build has not cleared its first-use check, so `message` prints no try-it message and `check` prints no `FIRST_USE: pass` line. The detail lists every reason: `build_mismatch`, `source_changed` (the day-one rows or the owner's quotes changed), `source_missing`, `try_text_changed`, `step_<n>_not_played`, `step_<n>_broken`, `step_<n>_wrong`, `step_<n>_needs_lookup` (the step asks the owner for something an agent could look up or do), `step_<n>_thin` (only for a day-one action, which comes from the owner's words, or the one user task, which must finish start to finish), `step_<n>_evidence_stale`, `link_unchecked`, `link_down`, `link_stale` (over 15 minutes old), `no_predicted_score`, `record_unreadable`, for a play spec with crowded screens `full_house_unchecked` (no layout receipt for this build and these frozen state and waiver files), `full_house_open` (cut-off or overlapping text at the declared limits) and `full_house_incomplete` (a state or viewport wasn't measured; the reason names its app-profile code), and on UI platforms (`ios`, `android`, `web`, `macos`) or opted-in `server` runs the pre-handoff visual & taste gate reasons `visual_gate_unchecked`, `visual_gate_stale_build`, `visual_gate_screenshots_missing`, `visual_gate_evidence_stale`, `visual_gate_benchmark_missing`, `visual_gate_same_family_judge`, `visual_gate_insufficient_judges`, `visual_gate_judge_failed`, `visual_gate_open_defects`, and `visual_gate_invalid`. Exit 3. **Fix.** Fix the build or the step and replay it, rerun `links` right before sending, run `gstack-first-use layout --run <dir>` after fixing a crowded screen, resolve open P0/P1 visual/layout/truncation/taste defects and record a clean `gstack-first-use visual-gate --run <dir>` receipt with target-form-factor screenshots, a real reference benchmark, and >=2 non-builder visual judge families, or start a new run for a new build, changed day-one rows or changed quotes.
 
 ## /gstack-ship token budget and fresh-context handoffs (gstack-ship-budget)
 
@@ -1289,8 +1289,10 @@ quarantined. Its reply moves to `<out>/quarantine/` (mode 0600), its findings
 leave `merged.jsonl`, and it never reaches the Red Team, the judge, the
 returned output or PR text. `verify` prints `FETCH_VIOLATION:` and refuses
 until the stage has rerun and swept clean. A test run's fixtures (a root
-carrying `.gstack-test-fixture`, or a repository whose remote resolves to a local
-path through `url.<base>.insteadOf`), the checkout's own native build output at a
+carrying `.gstack-test-fixture`, a repository whose remote resolves to a local
+path through `url.<base>.insteadOf`, or a repository whose remotes are strictly
+parsed `http://`/`https://`/`git://` loopback URLs on `127.0.0.1`, `localhost`
+or `[::1]`), the checkout's own native build output at a
 path its committed root `.gitignore` names exactly, and a byte-identical copy
 (size and SHA-256) of the runtime the sweep runs on print
 `FETCH_IGNORED:` and never count.
@@ -5364,6 +5366,80 @@ Nothing is checked until it is fixed.
 
 **Fix.** Fix the field ([the manifest](../../docs/vendored-code.md#the-manifest)), usually
 by rerunning the build that writes it.
+
+## Deterministic built artifacts (gstack-built-verify)
+
+<a id="built-mismatch"></a>
+### `BUILT_MISMATCH`
+
+**Meaning.** A committed artifact declared in the base branch's `review_built`
+does not hash byte-for-byte to an isolated rebuild from its declared inputs, or
+the artifact, manifest, or an input has uncommitted working-tree changes. The
+artifact stays in review.
+
+**Fix.** Rebuild the artifact from its declared inputs, commit all changes, and
+rerun `gstack-built-verify --base <base> --allow-repo-commands`.
+
+<a id="built-absent-local"></a>
+### `BUILT_ABSENT_LOCAL`
+
+**Meaning.** The declared artifact or its declared `manifest` is missing from
+the commit being checked.
+
+**Fix.** Commit the missing artifact or manifest, or update `review_built` on
+the base branch as its own PR.
+
+<a id="built-absent-rebuilt"></a>
+### `BUILT_ABSENT_REBUILT`
+
+**Meaning.** The base-declared `review_built` command exited 0 without writing
+the declared artifact inside the isolated staging directory.
+
+**Fix.** Verify the base-declared command and `inputs` reproduce the artifact at
+its exact repo-relative path inside a clean directory.
+
+<a id="built-absent-inputs"></a>
+### `BUILT_ABSENT_INPUTS`
+
+**Meaning.** One or more paths declared in `review_built.targets[].inputs` did
+not match any committed file at the checked commit.
+
+**Fix.** Restore the missing input or update `review_built` on the base branch
+as its own PR.
+
+<a id="built-mode"></a>
+### `BUILT_MODE`
+
+**Meaning.** A `review_built` artifact, manifest, input, or rebuilt output is a
+symlink, submodule, executable, or resolves outside the staging directory. Only
+plain files (mode `100644`) count as verified built outputs.
+
+**Fix.** Commit the artifact and manifest as plain `100644` files and keep
+symlinks out of declared inputs and build outputs.
+
+<a id="built-failed"></a>
+### `BUILT_FAILED`
+
+**Meaning.** The base-declared `review_built` command exited non-zero or timed
+out inside isolated staging. The artifact stays in review.
+
+**Fix.** Inspect the failure detail, confirm the command runs cleanly with no
+ambient credentials using only the declared inputs, and rerun
+`gstack-built-verify --base <base> --allow-repo-commands`.
+
+<a id="built-not-cached"></a>
+### `BUILT_NOT_CACHED`
+
+**Meaning.** No verified cache entry exists for this `(artifactBlobSha,
+inputsTreeSha, policySha, runtimeVersion)` tuple. Offline callers never run
+repo build commands, so the artifact stays in review.
+
+**Fix.** Run `gstack-built-verify --base <base> [--head <rev>] --allow-repo-commands`
+(or pass `--allow-repo-commands` to `gstack-review-plan` or `gstack-ship-queue land`)
+on this machine first. Warm the cache *before* `gstack-review-plan` /
+`gstack-review-dispatch` (not after a review that kept the artifact); warming
+after review changes the selection digest and requires rerunning review against
+the warmed selection.
 
 ## gstack-decision-trail and gstack-worktree-audit
 

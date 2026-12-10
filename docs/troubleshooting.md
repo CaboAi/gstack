@@ -1934,7 +1934,12 @@ the readiness dashboard and the PR body, and never count it as a pass.
   from the reviewer's last line, exactly `VERDICT: CLEAN` or
   `VERDICT: FINDINGS`, alone on the reply's last non-empty line and outside a
   code fence (bold, inline code or a list marker around the whole line is
-  fine). Every outside-review prompt asks for it. Prose is never evidence for
+  fine). A closing `VERDICT: NOT_REVIEWED` line (case-insensitive) always marks
+  the run [`unavailable`](#outside-review-not-reviewed) regardless of the
+  explanation language. Every outside-review prompt asks for the closing verdict
+  line, and `gstack-outside-voice` appends an `OUTPUT CONTRACT` including
+  `VERDICT: NOT_REVIEWED` on `review` and `structured` runs for `codex-cli`
+  and `api`. Prose is never evidence for
   `clean`: a reply without that line is
   [`unverified`](#outside-review-missing-verdict) however plainly it says it
   found nothing ("No issues found in the diff."), because each prose rule
@@ -2073,6 +2078,23 @@ network.
 
 **Expected result.** `OUTSIDE_STATUS: completed`.
 
+<a id="outside-review-not-reviewed"></a>
+### `... outside review unavailable: the reviewer reported that it could not complete the review (VERDICT: NOT_REVIEWED)`
+
+**Meaning.** The reviewer ended with `VERDICT: NOT_REVIEWED` because it could
+not inspect the diff or complete the review. gstack treats this token as
+`unavailable` regardless of the language of the explanation above it, never as
+`clean` or `findings`.
+
+**What is kept.** The full explanation is shown above; it is not counted as
+review coverage.
+
+**Fix.** Read the reviewer explanation above, repair the environment or input it
+names, then re-run the review.
+
+**Expected result.** `OUTSIDE_STATUS: completed` with `VERDICT: CLEAN` or
+`VERDICT: FINDINGS`.
+
 <a id="outside-review-cyber-policy"></a>
 ### `... outside review unavailable: OpenAI declined the review under its cyber-security policy (cyber_policy) (...)`
 
@@ -2134,8 +2156,8 @@ before re-running it.
 <a id="outside-review-missing-verdict"></a>
 ### `... outside review: ran, verdict unverified (the review does not end with the required VERDICT line)`
 
-**Meaning.** The reviewer finished, but its last line is not exactly
-`VERDICT: CLEAN` or `VERDICT: FINDINGS`. gstack reads a pass only from that
+**Meaning.** The reviewer finished, but its last line is not
+`VERDICT: CLEAN`, `VERDICT: FINDINGS`, or `VERDICT: NOT_REVIEWED`. gstack reads a pass only from that
 line, never from prose such as "No issues found", so the review is
 `unverified` ([how the verdict is read](#outside-review-verdict)). Replies
 from skills rendered before the line existed land here too.
@@ -2446,12 +2468,14 @@ contains no parsable version. /gstack-ship stops instead of inventing `0.0.0.0`.
 <a id="review-base-stale"></a>
 ### `BASE_REFRESH: stale <rev>` / `Base coverage: stale at <rev>`
 
-**Meaning.** /review could not fetch the base branch (offline, no credentials,
-or a read-only `.git` such as Codex's sandbox), so it reviewed against your
-local `origin/<base>` at `<rev>`.
+**Meaning.** /review did not refresh the base branch, so it reviewed against your
+local `origin/<base>` (or local `<base>` when that ref is missing) at `<rev>`. It
+skips the fetch when `GSTACK_OFFLINE=1` is set or no `origin` remote is configured,
+and reports stale when the fetch fails (offline, no credentials, or a read-only
+`.git` such as Codex's sandbox).
 
-**Fix.** Run `git fetch origin <base>` outside the sandbox and rerun /review if
-the base has moved.
+**Fix.** Unset `GSTACK_OFFLINE`, add an `origin` remote if needed, or run
+`git fetch origin <base>` outside the sandbox, and rerun /review if the base has moved.
 
 <a id="review-content-changed"></a>
 ### `review_freshness: STALE content changed during review: the tree moved from <start> to <end> while <skill> ran ...` / **Review records missing or mismatched**
@@ -3884,11 +3908,11 @@ These codes come from `bin/gstack-ci-audit` (`lib/ci-audit/*`). See [docs/ci-aud
 
 <a id="ci-audit-gh-missing"></a>
 ### `CI_AUDIT_GH_MISSING`
-**Meaning.** Neither `gh` nor `GH_TOKEN` is available for GitHub API requests (exit 3). **Fix.** Install `gh` and authenticate with `gh auth login`, or export `GH_TOKEN`.
+**Meaning.** Neither `gh`, `GH_TOKEN`, nor `GITHUB_TOKEN` is available for GitHub API requests in `run` or `speed` (exit 3). **Fix.** Install `gh` and authenticate with `gh auth login`, or export `GH_TOKEN` / `GITHUB_TOKEN`.
 
 <a id="ci-audit-gh-unauthenticated"></a>
 ### `CI_AUDIT_GH_UNAUTHENTICATED`
-**Meaning.** GitHub API credentials are missing or rejected (exit 3). **Fix.** Run `gh auth login` or `export GH_TOKEN=...` with read-only `actions` and `contents` access.
+**Meaning.** GitHub API credentials are missing or rejected (exit 3). **Fix.** Run `gh auth login` or export `GH_TOKEN` / `GITHUB_TOKEN` with read-only `actions: read` and `contents: read` access.
 
 <a id="ci-audit-repo-not-found"></a>
 ### `CI_AUDIT_REPO_NOT_FOUND`
@@ -3896,7 +3920,7 @@ These codes come from `bin/gstack-ci-audit` (`lib/ci-audit/*`). See [docs/ci-aud
 
 <a id="ci-audit-rate-limit-low"></a>
 ### `CI_AUDIT_RATE_LIMIT_LOW`
-**Meaning.** Remaining GitHub API quota is below the calls planned for this audit (exit 3). **Fix.** Wait for rate-limit reset, shorten the date window, or reduce `--max-job-calls`.
+**Meaning.** Remaining GitHub API quota is below the uncached calls planned for this audit (exit 3). **Fix.** Wait for the reset timestamp and retry once (cached v2 job pages are reused automatically), or narrow scope with `--days`, `--runs 50`, or `--workflow <path>` (in CI with `GITHUB_TOKEN` 1,000/hr, prefer `--runs 50 --workflow <path>`).
 
 <a id="ci-audit-gh-api-error"></a>
 ### `CI_AUDIT_GH_API_ERROR`
@@ -3943,6 +3967,13 @@ These codes come from `bin/gstack-ci-audit` (`lib/ci-audit/*`). See [docs/ci-aud
 **Meaning.** A strongly connected dependency cycle exceeds cap_source_lines and cannot be packed into one slice. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
 
 **Fix.** Break the dependency cycle at the suggested cycle_break edge with a thin interface slice first, then rerun plan.
+
+<a id="port-slice-verify-failed"></a>
+### `PORT_SLICE_VERIFY_FAILED` (exit 1)
+
+**Meaning.** Plan --verify could not find an order in which every slice passes verify_cmd and smoke_cmd under the source-line cap. (Side effects: `none`, recovery: `fix_code`, max retries: 0.)
+
+**Fix.** Read the listed items and diagnostics, then split the named file further or add a plan_hints entry (co_land or land_after) and rerun plan --verify; the cap is never raised.
 
 <a id="port-status-warn"></a>
 ### `PORT_STATUS_WARN` (exit 1)
@@ -4026,7 +4057,7 @@ These codes come from `bin/gstack-ci-audit` (`lib/ci-audit/*`). See [docs/ci-aud
 
 **Meaning.** This gstack-port subcommand is not shipped in this release yet. (Side effects: `none`, recovery: `rerun_upgrade`, max retries: 0.)
 
-**Fix.** Use the available PR 1 commands (init-config, schema, plan, check-slice, status, sync, audit) or run /gstack-upgrade once available.
+**Fix.** Run gstack-port --help for the commands this release ships, or run /gstack-upgrade.
 
 <a id="port-config-invalid"></a>
 ### `PORT_CONFIG_INVALID` (exit 2)
@@ -4327,6 +4358,8 @@ matching section in the crew guide.
 <a id="stop-unbound"></a>[`stop-unbound`](../crew/docs/troubleshooting.md#stop-unbound) · <a id="tasks-supersede-refused"></a>[`tasks-supersede-refused`](../crew/docs/troubleshooting.md#tasks-supersede-refused) · <a id="ubi-attach-unknown"></a>[`ubi-attach-unknown`](../crew/docs/troubleshooting.md#ubi-attach-unknown) · <a id="ubi-create-unknown"></a>[`ubi-create-unknown`](../crew/docs/troubleshooting.md#ubi-create-unknown) · <a id="ubi-recovery-required"></a>[`ubi-recovery-required`](../crew/docs/troubleshooting.md#ubi-recovery-required) · <a id="ubi-recovery-unavailable"></a>[`ubi-recovery-unavailable`](../crew/docs/troubleshooting.md#ubi-recovery-unavailable)
 
 <a id="ubi-sink-invalid"></a>[`ubi-sink-invalid`](../crew/docs/troubleshooting.md#ubi-sink-invalid) · <a id="vendored-absent-local"></a>[`vendored-absent-local`](../crew/docs/troubleshooting.md#vendored-absent-local) · <a id="vendored-absent-upstream"></a>[`vendored-absent-upstream`](../crew/docs/troubleshooting.md#vendored-absent-upstream) · <a id="vendored-fetch-failed"></a>[`vendored-fetch-failed`](../crew/docs/troubleshooting.md#vendored-fetch-failed) · <a id="vendored-manifest-invalid"></a>[`vendored-manifest-invalid`](../crew/docs/troubleshooting.md#vendored-manifest-invalid) · <a id="vendored-mismatch"></a>[`vendored-mismatch`](../crew/docs/troubleshooting.md#vendored-mismatch)
+
+<a id="built-absent-inputs"></a>[`built-absent-inputs`](../crew/docs/troubleshooting.md#built-absent-inputs) · <a id="built-absent-local"></a>[`built-absent-local`](../crew/docs/troubleshooting.md#built-absent-local) · <a id="built-absent-rebuilt"></a>[`built-absent-rebuilt`](../crew/docs/troubleshooting.md#built-absent-rebuilt) · <a id="built-failed"></a>[`built-failed`](../crew/docs/troubleshooting.md#built-failed) · <a id="built-mismatch"></a>[`built-mismatch`](../crew/docs/troubleshooting.md#built-mismatch) · <a id="built-mode"></a>[`built-mode`](../crew/docs/troubleshooting.md#built-mode) · <a id="built-not-cached"></a>[`built-not-cached`](../crew/docs/troubleshooting.md#built-not-cached)
 
 <a id="vendored-mode"></a>[`vendored-mode`](../crew/docs/troubleshooting.md#vendored-mode) · <a id="vendored-not-allowlisted"></a>[`vendored-not-allowlisted`](../crew/docs/troubleshooting.md#vendored-not-allowlisted) · <a id="vendored-unreachable"></a>[`vendored-unreachable`](../crew/docs/troubleshooting.md#vendored-unreachable) · <a id="wtree-unavailable"></a>[`wtree-unavailable`](../crew/docs/troubleshooting.md#wtree-unavailable)
 <!-- gstack:moved-crew-anchors:end -->

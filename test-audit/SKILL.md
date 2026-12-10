@@ -22,7 +22,7 @@ allowed-tools:
 
 ## Shared preamble (load first)
 
-This skill follows gstack shared preamble `61e2cb24e415` (Claims Need Evidence, ground rules, state root, completion status and AskUserQuestion pointer). A section or subsection here with a shared heading replaces the shared one. Unless the next line loaded that file: if your Read of that file, headed by this id, is still in context, do not read it again; otherwise Read `~/.claude/skills/gstack/test-audit/sections/preamble.md` in full before the command below.
+This skill follows gstack shared preamble `e9d45b034bd7` (Claims Need Evidence, ground rules, state root, completion status and AskUserQuestion pointer). A section or subsection here with a shared heading replaces the shared one. Unless the next line loaded that file: if your Read of that file, headed by this id, is still in context, do not read it again; otherwise Read `~/.claude/skills/gstack/test-audit/sections/preamble.md` in full before the command below.
 
 !`~/.claude/skills/gstack/bin/gstack-skill-load preamble ~/.claude/skills/gstack/test-audit/sections/preamble.md`
 
@@ -152,6 +152,20 @@ printf '%s\n' "$FILES" | while IFS= read -r f; do [ -n "$f" ] || continue; print
 Add seed candidates to the shortlist. A `SUPPRESSED` test is never a candidate: record
 its path and `reason="..."` for the appendix. A shortlist line is a lead, not a verdict;
 a source grep may be the declared contract the retention bar keeps.
+
+Optional zero-LLM mutation pre-filter: when a fast scoped test command is known for
+TS/JS/Python source files, run `gstack-test-knockout` to stub each top-level function
+body one at a time in a throwaway copy (never mutating the working tree) and flag
+functions whose tests still pass (`SURVIVED`):
+
+```bash
+~/.claude/skills/gstack/bin/gstack-test-knockout --file <source-file-under-test> --cmd "<tests>" --deadline 120000 --json
+```
+
+Use `--diff <ref>` instead of `--file` to check changed source files. Any `SURVIVED`
+function is a concrete weak-coverage or tautological-test lead for Step 3 before
+spending model reads (functions only called during module load or top-level CLI entry
+report `SURVIVED` by design because the guard arms after import).
 
 ## Step 3: Evidence
 
