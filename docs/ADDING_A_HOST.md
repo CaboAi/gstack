@@ -32,7 +32,9 @@ and the exact command to proceed.
 3. **Upgrades refresh exactly the registered installs.** Every install setup
    activates is recorded in the install registry. Upgrades run
    `./setup --refresh-registered`, which runs setup once per registered host
-   of that checkout (printing the source first) and nothing else. Installs
+   of that checkout (printing the source first) and nothing else. Each global
+   Codex install keeps its own destination: a custom `CODEX_HOME` is refreshed
+   in place, not redirected to `~/.codex`. Installs
    owned by another checkout, and project installs of another project, are
    listed with the command that refreshes them there; they are never repointed
    (#1925).
@@ -408,8 +410,9 @@ That expands to the full `HostConfig` with these defaults:
 - `runtimeRoot`: `sharedRuntimeRoot()`, every file the skills run or read as
   `$GSTACK_ROOT/<path>` (`bin`, `lib`, the compiled tools, `freeze/bin`, the
   review checklists and specialists, the jargon list and question registry,
-  the AskUserQuestion docs, the DX Hall of Fame, `VERSION`, and the
-  office-hours and plan-design-review `SKILL.md` copies). It mirrors setup's
+  the AskUserQuestion docs, the DX Hall of Fame, the browser `extension`,
+  `VERSION`, `BROWSER.md`, and the office-hours, plan-design-review,
+  document-release and browse `SKILL.md` copies). It mirrors setup's
   `_link_runtime_dists` and `_copy_runtime_skill_refs`;
   `test/runtime-root-assets.test.ts` checks each staged root on disk. A host
   with extra assets passes them: `sharedRuntimeRoot(['qa/templates'])`.

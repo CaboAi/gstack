@@ -48,7 +48,9 @@ regression fix (below).
 **Green** means, on that exact commit: the `free-tests` check run succeeded
 (the status main requires), the commit was gated (below), every check run on
 it has completed and none failed, and `refs/notes/gstack-trains` holds no
-active freeze. A cancelled check run counts as red. Check runs are read the
+active freeze. A missing or empty notes ref holds nothing, but when the ref
+cannot be fetched, listed or one of its notes read, the cut stops with an
+error instead of treating the notes as empty. A cancelled check run counts as red. Check runs are read the
 way the merge queue reads them, so a failed check whose rerun attempt created
 no jobs, and a workflow run that failed before creating any job, count as red
 even though GitHub's default list hides them. A failed commit status counts
@@ -111,8 +113,9 @@ own name, read from `--repo` (or the `origin` remote), falling back to `gstack`.
 
 A cut that stopped half-way (tag and `stable` pushed, release not created) is
 finished by the next run, by cron or by hand: `stable` itself stays a
-candidate until its release exists, and its notes compare against the release
-tag before it.
+candidate until its release exists (even after the 7-day commit window has
+passed with no new commits on `main`), and its notes compare against the
+release tag before it while keeping all normal release gates intact.
 
 ## Release notes
 
@@ -289,6 +292,19 @@ Breakage that is not a regression of an earlier stable release (a new
 feature that misbehaves, say) waits for the floor; an affected install can
 follow main meanwhile (`gstack-config set update_channel main`) and the next
 scheduled cut brings it back.
+
+### incident-partial
+
+The one-time workflow recovery cut was used for v1.111.2.0 and has been
+retired. The ordinary schedule, waiting periods and exceptions still apply.
+
+`INCIDENT_PARTIAL` means the historical tag, stable or release notes do not
+match, or the release state cannot be confirmed. Stop and reconcile them.
+Never recreate the tag or move stable to retry a cut, including after a
+[rollback](#rolling-stable-back). Only if stable and the annotated tag still
+point to the same commit and the GitHub Release is missing can the ordinary
+cut finish it. It checks the original notes digest and preserves the tag's
+audit line without touching either ref.
 
 ## Security releases
 
