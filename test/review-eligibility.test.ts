@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
+import { branchRoundsPath } from '../lib/branch-review-rounds';
+import { checkReviewSummary, evaluateReviewRun, releaseReviewProblem, saveFinishReviewContext } from '../lib/review-eligibility';
 import { DEFAULT_POLICY, MERGE_KEY_VERSION } from '../lib/ship-policy';
 import { CHECK_IDS } from '../lib/pregate';
-import { bindReceipt, extractReceipt, renderReceiptBlock } from '../lib/ship-receipt';
+import { bindReceipt, extractReceipt, orderReceipt, renderReceiptBlock } from '../lib/ship-receipt';
 import { changeRunRecord, runRecordPath } from '../lib/ship-run-record';
-import { placeRunEntry } from '../lib/pr-review-history';
+import { abandonMarker, placeRunEntry, runStub, stopMarker } from '../lib/pr-review-history';
 import { ready, type QueueContext } from '../lib/ship-queue';
 import { landDirect, verifyPin } from '../lib/ship-queue-land-direct';
 import { promptHash } from '../lib/review-brief-check';
@@ -83,7 +86,7 @@ function dispatch(f: Fixture, blockers = 0) {
     cli('pass', '--base', 'main', '--out', dir, '--pass', 'p1', ...(voices ? ['--voices'] : []),
       '--', ...(voices ? ['--pass', '1', '--last', 'full'] : []), '--prior-rounds', '1', '--prior-full', '1', '--depth-floor', 'full', '--gate-tagged', '1');
     if (voices) cli('stage', '--manifest', manifest, '--stage', 'voices');
-    for (const [i, role] of (voices ? ['adversarial-native', 'outside-voice', 'targeted'] : ['specialist-batched', 'red-team']).entries()) {
+    for (const [i, role] of (voices ? ['adversarial-native', 'outside-voice', 'targeted'] : ['specialist-batched', 'targeted', 'red-team']).entries()) {
       if (role === 'red-team') cli('stage', '--manifest', manifest, '--stage', role);
       const reader = json(manifest).readers.find((r: any) => r.role === role);
       const mark = (state: string, ...a: string[]) => cli('mark', '--manifest', manifest, '--reader', reader.reader, '--state', state, ...a);
@@ -252,12 +255,32 @@ describe.skipIf(process.platform === 'win32')('review evidence across logging, r
       fs.writeFileSync(p.body, renderReceiptBlock({ ...original, review_loop: { ...original.review_loop!, ...patch } }));
       p.verify(code);
     }
-    // Voided and abandoned prior runs with unrecorded blockers do not poison a clean successor; active prior runs do.
-    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), { head: 'b'.repeat(40), run: 'prior-void', status: 'voided', review_loop: { ...original.review_loop!, unrecorded: 3 } }));
+    // Voided, 2-line abandoned, and superseded 2-line stopped prior runs with unrecorded blockers do not poison a clean successor;
+    // active prior runs and same-head stops still fail closed across verify, bindReceipt, ready, verifyPin, and landDirect.
+    const priorHead = 'b'.repeat(40);
+    const priorTree = '1'.repeat(40);
+    const unrecLoop = { ...original.review_loop!, unrecorded: 3 };
+    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), runStub({ head: priorHead, run: 'prior-void', status: 'voided', loop: unrecLoop })));
     p.verify();
-    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), { head: 'b'.repeat(40), run: 'prior-abandoned', mark: 'abandoned', review_loop: { ...original.review_loop!, unrecorded: 3 } }));
+    const twoLineAbandoned = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(original), runStub({ head: priorHead, run: 'prior-abandoned', status: 'started', loop: unrecLoop })),
+      abandonMarker({ head: priorHead, run: 'prior-abandoned', by: 'Captain', reason: 'superseded by clean rerun' }),
+    );
+    fs.writeFileSync(p.body, twoLineAbandoned);
     p.verify();
-    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), { head: 'b'.repeat(40), run: 'prior', review_loop: { ...original.review_loop!, unrecorded: 3 } }));
+    const twoLineStopped = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(original), runStub({ head: priorHead, run: 'prior-stopped', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: priorHead, tree: priorTree, run: 'prior-stopped', review_loop: { passes: 1, blocking_found: 1, deferred: 0, rounds: 1 } }),
+    );
+    fs.writeFileSync(p.body, twoLineStopped);
+    p.verify();
+    const sameHeadStopped = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(original), runStub({ head: original.head, run: 'prior-same-head', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: original.head, tree: priorTree, run: 'prior-same-head', review_loop: { passes: 1, blocking_found: 1, deferred: 0, rounds: 1 } }),
+    );
+    fs.writeFileSync(p.body, sameHeadStopped);
+    p.verify('REVIEW_UNRECORDED_BLOCKERS');
+    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), { head: priorHead, run: 'prior', review_loop: unrecLoop }));
     p.verify('REVIEW_UNRECORDED_BLOCKERS');
   }, 180_000);
 
@@ -555,4 +578,826 @@ describe.skipIf(process.platform === 'win32')('review evidence across logging, r
 
     expect(f.summarize(legacy).status).toBe(0);
   }, 180_000);
+
+  test('carried stage tree accepts Pass 1 at carriedFromTree and Pass 2 at currentTree after a changelog.d HTML-comment edit, while failing closed on third trees, dirty workdirs, and code changes', () => {
+    const f = fixture();
+    dispatch(f);
+    const tree1 = f.tree;
+
+    // 1-line changelog.d/ HTML-comment edit between Pass 1 (tree1) and Pass 2 (tree2).
+    const frag = path.join(f.work, 'changelog.d', `${branch}.md`);
+    fs.appendFileSync(frag, '<!-- release-note: verified wording -->\n');
+    f.repo.git('commit', '-qam', 'docs: add changelog fragment html comment');
+    const tree2 = f.repo.git('rev-parse', 'HEAD^{tree}');
+    expect(tree2).not.toBe(tree1);
+
+    // Positive 1: Pass 1 alone carried from tree1 -> tree2 still clears cleanly.
+    const carriedPass1 = f.summarize();
+    expect(carriedPass1.status, carriedPass1.err + carriedPass1.out).toBe(0);
+    expect(carriedPass1.err).toContain(`STAGE_TREE_CARRIED: recorded_tree=${tree1.slice(0, 12)} current_tree=${tree2.slice(0, 12)} mode=plain_docs`);
+    expect(carriedPass1.err).toContain('REVIEW_ELIGIBILITY: mode=strict');
+    expect(JSON.parse(carriedPass1.out)).toMatchObject({ passes: 1, review_complete: true, blocking_found: 0 });
+
+    // Positive 2 (GBRA-1543 / gbrain#11830): Pass 2 started & finished at tree2 while Pass 1 stages carried from tree1 -> tree2.
+    f.ok('review-log', '--finish', f.start(), JSON.stringify({ ...pass, pass: 2 }));
+    const carriedPass2 = f.summarize();
+    expect(carriedPass2.status, carriedPass2.err + carriedPass2.out).toBe(0);
+    expect(carriedPass2.err).toContain(`STAGE_TREE_CARRIED: recorded_tree=${tree1.slice(0, 12)} current_tree=${tree2.slice(0, 12)} mode=plain_docs`);
+    expect(carriedPass2.err).toContain('REVIEW_ELIGIBILITY: mode=strict');
+    expect(JSON.parse(carriedPass2.out)).toMatchObject({ passes: 2, review_complete: true, blocking_found: 0 });
+
+    // Negative 1: Pass 2 bound to a third stale/mutated tree (neither tree1 nor tree2) must fail closed with REVIEW_TREE_MISMATCH.
+    const logBackup = fs.readFileSync(f.log, 'utf8');
+    const thirdTree = 'c'.repeat(40);
+    const mutatedRows = lines(f.log);
+    const pass2Idx = mutatedRows.map((r: any) => r.skill === 'review' && r.pass === 2).lastIndexOf(true);
+    expect(pass2Idx).toBeGreaterThanOrEqual(0);
+    mutatedRows[pass2Idx] = {
+      ...mutatedRows[pass2Idx],
+      tree: thirdTree,
+      wtree: thirdTree,
+      review_binding: { ...mutatedRows[pass2Idx].review_binding, start_wtree: thirdTree, end_wtree: thirdTree },
+    };
+    fs.writeFileSync(f.log, mutatedRows.map((r: any) => JSON.stringify(r) + '\n').join(''));
+    const thirdRes = f.summarize();
+    expect(thirdRes.status).toBe(3);
+    expect(thirdRes.err).toContain('REVIEW_TREE_MISMATCH');
+    fs.writeFileSync(f.log, logBackup);
+
+    // Negative 2: dirty working tree must fail closed even for a plain changelog.d edit.
+    fs.appendFileSync(frag, '<!-- uncommitted edit -->\n');
+    const dirtyRes = f.summarize();
+    expect(dirtyRes.status).toBe(3);
+    expect(dirtyRes.err).toContain('REVIEW_TREE_MISMATCH');
+    expect(JSON.parse(dirtyRes.out).review_complete).toBe(false);
+    f.repo.git('checkout', '--', frag);
+
+    // Negative 3: code change between tree1 and HEAD must fail closed even alongside a changelog.d comment.
+    fs.writeFileSync(path.join(f.work, 'worker.ts'), 'export const size = 2;\n');
+    fs.appendFileSync(frag, '<!-- comment paired with code change -->\n');
+    f.repo.git('commit', '-qam', 'feat: unreviewed code change');
+    const codeRes = f.summarize();
+    expect(codeRes.status).toBe(3);
+    expect(codeRes.err).toContain('REVIEW_TREE_MISMATCH');
+    expect(JSON.parse(codeRes.out).review_complete).toBe(false);
+  }, 120_000);
+});
+
+describe('extractReceipt prior-run aggregation by run ID', () => {
+  const HEAD_OLD = 'a'.repeat(40);
+  const HEAD_OLD_2 = 'c'.repeat(40);
+  const HEAD_CUR = 'b'.repeat(40);
+  const TREE_OLD = '1'.repeat(40);
+  const TREE_OLD_2 = '2'.repeat(40);
+  const cleanLoop = { passes: 1, blocking_found: 0, deferred: 0, scope: 'frozen', rounds: 1 };
+  const unrecLoop = { passes: 1, blocking_found: 1, deferred: 0, unrecorded: 1, rounds: 1 };
+  const cleanReceipt = (overrides: Record<string, unknown> = {}) =>
+    orderReceipt({ schema_version: 1, pr: 33, head: HEAD_CUR, base: 'main', version: '1.111.5.0', run: 'ship-2', review_loop: cleanLoop, ...overrides } as any);
+  const withRawRuns = (receiptObj: ReturnType<typeof cleanReceipt>, linesText: readonly string[]) =>
+    `${renderReceiptBlock(receiptObj)}\n\`\`\`gstack-receipt-runs\n${linesText.join('\n')}\n\`\`\`\n`;
+
+  test('2-line abandonMarker, voided sibling, and superseded stopMarker close prior unrecorded blockers for the same non-empty run ID', () => {
+    const baseBody = renderReceiptBlock(cleanReceipt());
+
+    const abandoned2Line = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'superseded' }),
+    );
+    expect(extractReceipt(abandoned2Line).errors).toEqual([]);
+    expect(bindReceipt(abandoned2Line, '33', [HEAD_CUR]).ok).toBe(true);
+
+    // Abandoning a prior run that occurred on the same head still closes that abandoned run when a clean successor receipt exists.
+    const abandonedSameHead = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_CUR, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      abandonMarker({ head: HEAD_CUR, run: 'ship-1', by: 'Captain', reason: 'infra restart' }),
+    );
+    expect(extractReceipt(abandonedSameHead).errors).toEqual([]);
+
+    // Path-prefixed legacy run IDs normalize to the same run ID as their sibling abandon marker.
+    const pathPrefixedRun = withRawRuns(cleanReceipt(), [
+      JSON.stringify({ head: HEAD_OLD, run: '/home/u/.capy/work/ship-1', status: 'started', review_loop: unrecLoop }),
+      JSON.stringify(abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'superseded' })),
+    ]);
+    expect(extractReceipt(pathPrefixedRun).errors).toEqual([]);
+
+    // 2-line voided sibling (in addition to 1-line voided stub) closes the run.
+    const voided2Line = withRawRuns(cleanReceipt(), [
+      JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'voided', loop: cleanLoop })),
+    ]);
+    expect(extractReceipt(voided2Line).errors).toEqual([]);
+
+    // Real 2-line stopMarker on a superseded head (both same old head and cross-head fix commit before stop) clears when current receipt is clean.
+    const stopped2Line = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1', review_loop: { passes: 1, blocking_found: 1, deferred: 0, rounds: 1 } }),
+    );
+    expect(extractReceipt(stopped2Line).errors).toEqual([]);
+    expect(bindReceipt(stopped2Line, '33', [HEAD_CUR]).ok).toBe(true);
+
+    const stoppedCrossOldHead = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD_2, tree: TREE_OLD_2, run: 'ship-1', review_loop: unrecLoop }),
+    );
+    expect(extractReceipt(stoppedCrossOldHead).errors).toEqual([]);
+
+    // Multiple distinct closed prior runs (one abandoned, one superseded stop) coexist cleanly.
+    const multiClosed = placeRunEntry(stopped2Line, runStub({ head: HEAD_OLD_2, run: 'ship-0', status: 'started', loop: unrecLoop }));
+    const multiClosedDone = placeRunEntry(multiClosed, abandonMarker({ head: HEAD_OLD_2, run: 'ship-0', by: 'Captain', reason: 'parked' }));
+    expect(extractReceipt(multiClosedDone).errors).toEqual([]);
+
+    // Clean current receipt backed by fix_checks or cleared_by_trailer also supersedes an older stopped run.
+    const fixCheckClean = cleanReceipt({ review_loop: { passes: 0, blocking_found: 0, deferred: 0, fix_checks: 1 } });
+    const stoppedWithFixCheck = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(fixCheckClean), runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' }),
+    );
+    expect(extractReceipt(stoppedWithFixCheck).errors).toEqual([]);
+  });
+
+  test('fails closed on unclosed prior runs, mismatched run IDs, and missing or empty run IDs', () => {
+    const baseBody = renderReceiptBlock(cleanReceipt());
+
+    // Unclosed prior run with unrecorded > 0 fails closed.
+    const unclosed = placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop }));
+    expect(extractReceipt(unclosed).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+    expect(bindReceipt(unclosed, '33', [HEAD_CUR]).ok).toBe(false);
+
+    // Sibling abandon/stop/void on a DIFFERENT run ID never closes ship-1.
+    for (const marker of [
+      abandonMarker({ head: HEAD_OLD, run: 'ship-other', by: 'Captain', reason: 'wrong run' }),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-other' }),
+      runStub({ head: HEAD_OLD, run: 'ship-other', status: 'voided', loop: cleanLoop }),
+    ]) {
+      const mismatched = placeRunEntry(unclosed, marker);
+      expect(extractReceipt(mismatched).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+      expect(bindReceipt(mismatched, '33', [HEAD_CUR]).ok).toBe(false);
+    }
+
+    // Missing, empty, whitespace-only, or separator-only run IDs are NEVER grouped together and always fail closed.
+    for (const badRun of [undefined, '', '   ', '/', '///'] as const) {
+      const runProp = badRun === undefined ? {} : { run: badRun };
+      const twoMissingAbandon = withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, ...runProp, status: 'started', review_loop: unrecLoop }),
+        JSON.stringify({ head: HEAD_OLD, ...runProp, mark: 'abandoned', by: 'Captain', reason: 'cannot group empty run' }),
+      ]);
+      expect(extractReceipt(twoMissingAbandon).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+      expect(bindReceipt(twoMissingAbandon, '33', [HEAD_CUR]).ok).toBe(false);
+
+      const twoMissingStop = withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, ...runProp, status: 'started', review_loop: unrecLoop }),
+        JSON.stringify({ head: HEAD_OLD, ...runProp, mark: 'stop', tree: TREE_OLD }),
+      ]);
+      expect(extractReceipt(twoMissingStop).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+
+      const singleEmptyVoid = withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, ...runProp, status: 'voided', review_loop: unrecLoop }),
+      ]);
+      expect(extractReceipt(singleEmptyVoid).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+    }
+  });
+
+  test('fails closed on same-head stop, carried-from-stopped-head receipt, missing prior head, and missing or incomplete current review', () => {
+    const baseBody = renderReceiptBlock(cleanReceipt());
+
+    // Exact same-head, uppercase same-head, and short-SHA same-head stops must fail closed.
+    for (const sameHeadVal of [HEAD_CUR, HEAD_CUR.toUpperCase(), HEAD_CUR.slice(0, 12)]) {
+      const sameStop = withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: sameHeadVal, run: 'ship-1', status: 'started', review_loop: unrecLoop }),
+        JSON.stringify({ head: sameHeadVal, run: 'ship-1', mark: 'stop', tree: TREE_OLD }),
+      ]);
+      expect(extractReceipt(sameStop).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+      expect(bindReceipt(sameStop, '33', [HEAD_CUR]).ok).toBe(false);
+    }
+
+    // Started at HEAD_OLD + stop at HEAD_CUR (or started at HEAD_CUR + stop at HEAD_OLD) must fail closed.
+    const stopOnCurrent = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_CUR, tree: TREE_OLD, run: 'ship-1' }),
+    );
+    expect(extractReceipt(stopOnCurrent).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+
+    const startedOnCurrent = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_CUR, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' }),
+    );
+    expect(extractReceipt(startedOnCurrent).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+
+    // A receipt carried from the stopped head (carry.from === HEAD_OLD) did not review a superseding head and must fail closed.
+    const carriedFromStopped = cleanReceipt({
+      carry: { from: HEAD_OLD, reason: 'release metadata', product_patch_id: 'none', changed_paths: ['metadata:changelog.d/x.md'], merge_commits: 0, range_diff: '', covers: [], reruns: [] },
+    });
+    const carriedBody = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(carriedFromStopped), runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' }),
+    );
+    expect(extractReceipt(carriedBody).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+
+    // Missing or empty prior.head with unrecorded > 0 (or empty stop.head) must fail closed.
+    for (const rawLines of [
+      [
+        JSON.stringify({ head: '', run: 'ship-1', status: 'started', review_loop: unrecLoop }),
+        JSON.stringify(stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' })),
+      ],
+      [
+        JSON.stringify({ run: 'ship-1', status: 'started', review_loop: unrecLoop }),
+        JSON.stringify(stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' })),
+      ],
+      [
+        JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+        JSON.stringify({ head: '', run: 'ship-1', mark: 'stop', tree: TREE_OLD }),
+      ],
+    ]) {
+      const missingHead = withRawRuns(cleanReceipt(), rawLines);
+      expect(extractReceipt(missingHead).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+      expect(bindReceipt(missingHead, '33', [HEAD_CUR]).ok).toBe(false);
+    }
+
+    // Current receipt missing review_loop, having zero review passes, incomplete review, or unrecorded > 0 must fail closed.
+    const noLoopReceipt = orderReceipt({ schema_version: 1, pr: 33, head: HEAD_CUR, base: 'main', version: '1.111.5.0', run: 'ship-2' });
+    const zeroPassReceipt = cleanReceipt({ review_loop: { passes: 0, blocking_found: 0, deferred: 0 } });
+    const incompleteReceipt = cleanReceipt({ review_loop: { ...cleanLoop, review_complete: false } });
+    const unrecCurrentReceipt = cleanReceipt({ review_loop: unrecLoop });
+    for (const [cur, expected] of [
+      [noLoopReceipt, 'REVIEW_UNRECORDED_BLOCKERS'],
+      [zeroPassReceipt, 'REVIEW_UNRECORDED_BLOCKERS'],
+      [incompleteReceipt, 'REVIEW_STAGES_INCOMPLETE'],
+      [unrecCurrentReceipt, 'REVIEW_UNRECORDED_BLOCKERS'],
+    ] as const) {
+      const body = placeRunEntry(
+        placeRunEntry(renderReceiptBlock(cur), runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+        stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' }),
+      );
+      expect(extractReceipt(body).errors[0]?.message).toContain(expected);
+      expect(bindReceipt(body, '33', [HEAD_CUR]).ok).toBe(false);
+    }
+
+    // Current receipt with unrecorded > 0 still fails closed even when prior run was abandoned.
+    const unrecCurWithAbandon = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(unrecCurrentReceipt), runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'superseded' }),
+    );
+    expect(extractReceipt(unrecCurWithAbandon).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+  });
+
+  test('fails closed on malformed or tampered gstack-receipt-runs entries and unclosed runs blocks', () => {
+    const cases: Array<[string, string]> = [
+      ['invalid JSON line', withRawRuns(cleanReceipt(), ['{not-json'])],
+      ['non-object JSON line', withRawRuns(cleanReceipt(), ['["array"]'])],
+      ['entry missing head', withRawRuns(cleanReceipt(), [JSON.stringify({ run: 'ship-1', status: 'started', review_loop: cleanLoop })])],
+      ['entry with non-string run', withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 123, status: 'started' })])],
+      ['entry with invalid status', withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 'ship-1', status: 'closed' })])],
+      ['entry with invalid mark', withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 'ship-1', mark: 'waived' })])],
+      ['entry with non-object review_loop', withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 'ship-1', review_loop: 'none' })])],
+      ['entry with negative unrecorded even with abandon', withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, run: 'ship-1', status: 'started', review_loop: { passes: 1, blocking_found: 1, deferred: 0, unrecorded: -1 } }),
+        JSON.stringify(abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'tampered' })),
+      ])],
+      ['entry with string unrecorded even with abandon', withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, run: 'ship-1', status: 'started', review_loop: { passes: 1, blocking_found: 1, deferred: 0, unrecorded: '1' } }),
+        JSON.stringify(abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'tampered' })),
+      ])],
+      ['malformed abandon marker missing head cannot close run', withRawRuns(cleanReceipt(), [
+        JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+        JSON.stringify({ head: '', run: 'ship-1', mark: 'abandoned', by: 'Captain', reason: 'missing head' }),
+      ])],
+      ['unclosed gstack-receipt-runs block', `${renderReceiptBlock(cleanReceipt())}\n\`\`\`gstack-receipt-runs\n${JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop }))}\n`],
+      ['second runs block hiding unclosed unrecorded run', `${withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 'ship-0', review_loop: cleanLoop })])}\n\`\`\`gstack-receipt-runs\n${JSON.stringify(runStub({ head: HEAD_OLD_2, run: 'ship-1', status: 'started', loop: unrecLoop }))}\n\`\`\`\n`],
+    ];
+    for (const [label, body] of cases) {
+      const ex = extractReceipt(body);
+      expect(ex.errors.length, label).toBeGreaterThan(0);
+      expect(bindReceipt(body, '33', [HEAD_CUR]).ok, label).toBe(false);
+    }
+  });
+});
+
+describe('evaluateReviewRun carried stage tree eligibility', () => {
+  const T0 = '0'.repeat(40);
+  const T1 = '1'.repeat(40);
+  const T2 = '2'.repeat(40);
+  const T3 = '3'.repeat(40);
+  const ROOT = '/tmp/carry-eval-repo';
+  const tempDirs: string[] = [];
+  afterEach(() => {
+    while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  });
+
+  const makeRow = (passNum: number, tree: string, overrides: Record<string, unknown> = {}) => ({
+    skill: 'review',
+    via: 'ship',
+    pass: passNum,
+    review_scope: 'frozen',
+    completed: true,
+    converged: true,
+    tree,
+    wtree: tree,
+    review_binding: { state: 'verified', start_wtree: tree, end_wtree: tree, started_at: '2026-12-14T20:00:00Z' },
+    findings: [],
+    ...overrides,
+  });
+
+  const makeLedger = (runDir: string, dirName: string, tree: string, reportedTree = tree) => {
+    const dir = path.join(runDir, dirName);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'review-ledger.jsonl');
+    const fullTree = `${tree} ${ROOT}`;
+    const fullReported = `${reportedTree} ${ROOT}`;
+    fs.writeFileSync(file, [
+      JSON.stringify({ event: 'rendered', reader: 'specialist:batched', tree: fullTree }),
+      JSON.stringify({ event: 'output', reader: 'specialist:batched', tree: fullTree, reported_tree: fullReported, tree_ok: true }),
+    ].join('\n') + '\n');
+    return file;
+  };
+
+  const baseSummary = (overrides: Record<string, unknown> = {}) => ({
+    passes: 2,
+    blocking_found: 0,
+    deferred: 0,
+    noted: 0,
+    fixed: 0,
+    scope: 'frozen' as const,
+    review_complete: true,
+    review_tree: `${T2} ${ROOT}` as string | null | undefined,
+    ...overrides,
+  });
+
+  const baseInput = (overrides: Partial<Parameters<typeof evaluateReviewRun>[0]> = {}): Parameters<typeof evaluateReviewRun>[0] => ({
+    summary: baseSummary(),
+    rows: [makeRow(1, T1), makeRow(2, T2)],
+    files: [],
+    since: '2026-12-14T19:00:00Z',
+    base: 'main',
+    unlogged: [],
+    blockers: 0,
+    allowLegacy: false,
+    carriedFromTree: T1,
+    ...overrides,
+  });
+
+  test('accepts carried Pass 1 at carriedFromTree and Pass 2 at currentTree, including carried pass ledgers', () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-carry-pos-'));
+    tempDirs.push(runDir);
+    const p1Ledger = makeLedger(runDir, 'p1', T1);
+    const p2LedgerCarried = makeLedger(runDir, 'p2', T1);
+    const p1VoicesCurrent = makeLedger(runDir, 'p1-voices', T2);
+
+    // Pass 1 carried from T1 -> T2 (final pass bound to carriedFromTree).
+    expect(evaluateReviewRun(baseInput({
+      summary: baseSummary({ passes: 1 }),
+      rows: [makeRow(1, T1)],
+      files: [p1Ledger],
+    }))).toEqual({ mode: 'strict' });
+
+    // Pass 1 at T1 + Pass 2 at T2 (currentTree), with Pass 1 ledger at T1.
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T1), makeRow(2, T2)],
+      files: [p1Ledger],
+    }))).toEqual({ mode: 'strict' });
+
+    // Pass 2 ledger rendered on T1 (carriedFromTree) while Pass 2 row logged at T2 (currentTree).
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T1), makeRow(2, T2)],
+      files: [p1Ledger, p2LedgerCarried],
+    }))).toEqual({ mode: 'strict' });
+
+    // Pass 1 ledger at T1 + p1-voices ledger at T2 with Pass 1 row bound to T1 during active carry.
+    expect(evaluateReviewRun(baseInput({
+      summary: baseSummary({ passes: 1 }),
+      rows: [makeRow(1, T1)],
+      files: [p1Ledger, p1VoicesCurrent],
+    }))).toEqual({ mode: 'strict' });
+
+    // Earlier Pass 1 at T0 (before a code fix) + carried Pass 2 at T2 (with p2 ledger at T1) passes when Pass 1 ledger matches T0.
+    const priorRunDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-carry-prior-'));
+    tempDirs.push(priorRunDir);
+    const p1T0Ledger = makeLedger(priorRunDir, 'p1', T0);
+    const p2T1Ledger = makeLedger(priorRunDir, 'p2', T1);
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T0, { converged: false }), makeRow(2, T2)],
+      files: [p1T0Ledger, p2T1Ledger],
+    }))).toEqual({ mode: 'strict' });
+
+    // Open-blocker summary during active carry accepts incomplete state bound cleanly to currentTree or carriedFromTree.
+    for (const openTree of [T2, T1]) {
+      expect(evaluateReviewRun(baseInput({
+        summary: baseSummary({ blocking_found: 1, open: ['worker.ts:1:check'] }),
+        rows: [makeRow(1, T1), makeRow(2, openTree, { converged: false, review_binding: { state: 'incomplete', start_wtree: openTree, end_wtree: openTree } })],
+      }))).toEqual({ mode: 'strict' });
+    }
+  });
+
+  test('fails closed on third trees, split-tree rows, absent or invalid carriedFromTree, missing currentTree, and tampered ledgers', () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-carry-neg-'));
+    tempDirs.push(runDir);
+    const p2T3 = makeLedger(runDir, 'p2', T3);
+
+    // 1. Third stale/mutated tree matching neither currentTree (T2) nor carriedFromTree (T1).
+    expect(evaluateReviewRun(baseInput({ rows: [makeRow(1, T1), makeRow(2, T3)] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 2. Single row straddling carriedFromTree and currentTree across binding/row fields must fail closed.
+    const splitCases = [
+      makeRow(2, T2, { review_binding: { state: 'verified', start_wtree: T1, end_wtree: T2 } }),
+      makeRow(2, T2, { review_binding: { state: 'verified', start_wtree: T2, end_wtree: T1 } }),
+      makeRow(2, T2, { tree: T1 }),
+      makeRow(2, T2, { wtree: T1 }),
+    ];
+    for (const badRow of splitCases) {
+      expect(evaluateReviewRun(baseInput({ rows: [makeRow(1, T1), badRow] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+    }
+
+    // 3. Non-carried tree mismatch (carriedFromTree absent) refuses mismatched row AND mismatched ledger.
+    expect(evaluateReviewRun(baseInput({
+      carriedFromTree: undefined,
+      rows: [makeRow(1, T1)],
+      summary: baseSummary({ passes: 1 }),
+    }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+    const noCarryDir = path.join(runDir, 'no-carry');
+    const p2T1NoCarry = makeLedger(noCarryDir, 'p2', T1);
+    expect(evaluateReviewRun(baseInput({
+      carriedFromTree: undefined,
+      rows: [makeRow(1, T1), makeRow(2, T2)],
+      files: [p2T1NoCarry],
+    }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 4. Invalid carriedFromTree fails closed even if Pass 2 matches currentTree OR matches the forged string.
+    for (const badCarry of ['', '   ', 'not-a-sha', T1.slice(0, 12), `${T1} ${ROOT}`]) {
+      expect(evaluateReviewRun(baseInput({ carriedFromTree: badCarry }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+      expect(evaluateReviewRun(baseInput({ carriedFromTree: badCarry, rows: [makeRow(1, T1), makeRow(2, badCarry)] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+    }
+
+    // 5. Missing or malformed summary.review_tree fails closed even with a valid carriedFromTree.
+    for (const badCurrent of [undefined, null, '', 'not-a-sha'] as const) {
+      expect(evaluateReviewRun(baseInput({
+        summary: baseSummary({ review_tree: badCurrent }),
+      }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+    }
+
+    // 6. Ledger event bound to a third tree T3 fails closed during an active T1 -> T2 carry.
+    expect(evaluateReviewRun(baseInput({ files: [p2T3] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 7. Ledger output whose reported_tree disagrees with rendered tree fails closed even when both are in {T1, T2}.
+    const p2BadDir = path.join(runDir, 'bad-report-run');
+    const p2BadFile = makeLedger(p2BadDir, 'p2', T1, T2);
+    expect(evaluateReviewRun(baseInput({ files: [p2BadFile] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 8. Earlier pass (Pass 1 at T0 before a code fix) tampered to T1 or T2 fails closed during T1 -> T2 carry.
+    const tamperRun = path.join(runDir, 'tamper-p1');
+    const tamperedP1 = makeLedger(tamperRun, 'p1', T1);
+    const legitP2 = makeLedger(tamperRun, 'p2', T1);
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T0), makeRow(2, T2)],
+      files: [tamperedP1, legitP2],
+    }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 9. Unverified or incomplete Pass 2 row fails closed with REVIEW_SUBSTANTIVE_MISSING even during active carry.
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T1), makeRow(2, T2, { review_binding: { state: 'changed', start_wtree: T2, end_wtree: T2 } })],
+    }))).toEqual({ refusal: 'REVIEW_SUBSTANTIVE_MISSING' });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('checkReviewSummary whole-PR security clearing, cap-stop, and base resolution', () => {
+  test('clears a fixed ledger-identified security blocker via clearByReview and fails closed on post-review cap-stop', () => {
+    const repo = makeFixtureRepo({ policy: {
+      ...DEFAULT_POLICY, merge: 'direct', release_tool: null, release_outputs: [], min_gstack_version: MERGE_KEY_VERSION,
+      changelog_fragments: { dir: 'changelog.d', required_checks: ['unit-tests'] },
+    } });
+    repos.push(repo);
+    Object.assign(repo.env, { GSTACK_MODEL_FAMILY: 'google', GSTACK_SESSION_KIND: 'spawned' });
+    const { git, work } = repo;
+    const call = (tool: string, ...args: string[]) => runBin(repo, 'gstack-' + tool, args);
+    const ok = (tool: string, ...args: string[]) => {
+      const r = call(tool, ...args);
+      expect(r.status, tool + ' ' + args[0] + ': ' + r.err + ' ' + r.out).toBe(0);
+      return r.out.trim();
+    };
+    fs.writeFileSync(path.join(work, 'auth.ts'), 'export function check(x: string) {\n  return x === "ok";\n}\n');
+    git('add', '.');
+    git('commit', '-qm', 'base auth');
+    git('push', '-q', 'origin', 'main');
+    git('checkout', '-qb', 'sec-clear-elig');
+    fs.writeFileSync(path.join(work, 'auth.ts'), 'export function check(x: string) {\n  return x.length > 0;\n}\n');
+    git('commit', '-qam', 'intro auth bug');
+    const h1 = git('rev-parse', 'HEAD');
+    const t1 = git('rev-parse', 'HEAD^{tree}');
+    const since = new Date(Date.now() - 60_000).toISOString();
+    const slug = ok('slug', '--get', 'SLUG');
+    const log = path.join(repo.home, 'projects', slug, 'sec-clear-elig-reviews.jsonl');
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    const fp = 'auth.ts:2:security';
+    const ledgerId = 'p1/red-team#1';
+    const tRaise = new Date(Date.now() - 30_000).toISOString();
+    const raiseRow = {
+      skill: 'review', via: 'ship', pass: 1, review_scope: 'frozen', completed: true, converged: false,
+      status: 'issues_found', issues_found: 1, critical: 1, findings_open: 1, commit_full: h1, tree: t1, wtree: t1,
+      timestamp: tRaise, review_binding: { state: 'verified', started_at: tRaise, start_wtree: t1, end_wtree: t1 },
+      findings: [{ id: ledgerId, ledger_id: ledgerId, fingerprint: fp, severity: 'CRITICAL', blocking: true, action: 'open', raised_by: 'red-team' }],
+    };
+    fs.writeFileSync(log, JSON.stringify(raiseRow) + '\n');
+    fs.writeFileSync(path.join(work, 'auth.ts'), 'export function check(x: string) {\n  return x === "verified";\n}\n');
+    git('commit', '-qam', 'fix auth check');
+    const h2 = git('rev-parse', 'HEAD');
+    const t2 = git('rev-parse', 'HEAD^{tree}');
+    const tClean = new Date(Date.now() - 10_000).toISOString();
+    const cleanRow = {
+      skill: 'review', via: 'ship', pass: 2, review_scope: 'frozen', completed: true, converged: true,
+      status: 'clean', issues_found: 0, critical: 0, findings_open: 0, commit_full: h2, tree: t2, wtree: t2,
+      timestamp: tClean, review_binding: { state: 'verified', started_at: tClean, start_wtree: t2, end_wtree: t2 },
+      findings: [],
+    };
+    fs.appendFileSync(log, JSON.stringify(cleanRow) + '\n');
+    const prevHome = process.env.GSTACK_HOME;
+    const prevState = process.env.GSTACK_STATE_ROOT;
+    process.env.GSTACK_HOME = repo.home;
+    process.env.GSTACK_STATE_ROOT = repo.home;
+    try {
+      expect(checkReviewSummary(work, ['--base', 'main', '--since', since, '--no-ledger'])).toBeUndefined();
+      const ledgerPath = branchRoundsPath(work, process.env, 'sec-clear-elig').file;
+      fs.mkdirSync(path.dirname(ledgerPath), { recursive: true });
+      fs.writeFileSync(ledgerPath, JSON.stringify({
+        v: 1, branch: 'sec-clear-elig', slug, updated_at: new Date().toISOString(), rounds: [],
+        stops: [{ at: new Date(Date.now() + 5_000).toISOString(), source: 'stop', head: h2, tree: t2, rounds: 2, cap: 2, reason: 'post-review stop', unresolved_blockers: [fp], evidence_paths: [] }],
+      }, null, 2) + '\n');
+      const blockedRes = checkReviewSummary(work, ['--base', 'main', '--since', since, '--no-ledger']);
+      expect(blockedRes).toBeDefined();
+      expect(blockedRes).toContain('REVIEW_UNRECORDED_BLOCKERS');
+      expect(blockedRes).toContain(fp);
+
+      // Targeted-only cap hints (including nested docs-claim(...)) remain allowed in checkReviewSummary.
+      fs.writeFileSync(path.join(work, 'README.md'), 'Auth check verifies every token on checkout.\n');
+      git('add', 'README.md');
+      git('commit', '-qm', 'docs claim on targeted branch');
+      const h3 = git('rev-parse', 'HEAD');
+      const t3 = git('rev-parse', 'HEAD^{tree}');
+      ok('approvals', 'rule', '--finding', 'edit:README.md', '--head', h3, '--reason', 'ruled docs edit', '--words', 'approved edit:README.md', '--by', 'Captain Fixture (FX-1)');
+      ok('approvals', 'rule', '--finding', fp, '--head', h2, '--reason', 'fixed on h2', '--words', 'approved note', '--by', 'Captain Fixture (FX-1)');
+      fs.writeFileSync(ledgerPath, JSON.stringify({
+        v: 1, branch: 'sec-clear-elig', slug, updated_at: new Date().toISOString(), rounds: [
+          { id: 'r1', round_kind: 'full', source: 'dispatch', pass_id: 'p1', head: h1, tree: t1, wtree: t1, started_at: tRaise, completed_at: tRaise, status: 'issues_found', blocking_open: [fp], evidence_paths: [log] },
+          { id: 'r2', round_kind: 'full', source: 'dispatch', pass_id: 'p2', head: h2, tree: t2, wtree: t2, started_at: tClean, completed_at: tClean, status: 'clean', blocking_open: [], evidence_paths: [log] },
+        ],
+        stops: [{ at: new Date(Date.now() + 5_000).toISOString(), source: 'cap-refusal', head: h3, tree: t3, rounds: 2, cap: 2, reason: 'PR_ROUND_CAP', unresolved_blockers: [], evidence_paths: [log] }],
+      }, null, 2) + '\n');
+      const scopeOut = runBin(repo, 'gstack-review-scope', ['summary', '--json', '--base', 'main', '--since', since, '--no-ledger'], { GSTACK_STATE_ROOT: repo.home, GSTACK_HOME: repo.home });
+      expect(scopeOut.err).toContain('REVIEW_CAP_STOP:');
+      expect(scopeOut.err).toContain('docs-claim(');
+      expect(checkReviewSummary(work, ['--base', 'main', '--since', since, '--no-ledger'])).toBeUndefined();
+
+      // Empty-open unruled cap-refusal on an unruled commit still blocks.
+      fs.writeFileSync(path.join(work, 'unruled.ts'), 'export const unruled = 1;\n');
+      git('add', 'unruled.ts');
+      git('commit', '-qm', 'unruled commit past cap');
+      const h4 = git('rev-parse', 'HEAD');
+      const t4 = git('rev-parse', 'HEAD^{tree}');
+      fs.writeFileSync(ledgerPath, JSON.stringify({
+        v: 1, branch: 'sec-clear-elig', slug, updated_at: new Date().toISOString(), rounds: [
+          { id: 'r1', round_kind: 'full', source: 'dispatch', pass_id: 'p1', head: h1, tree: t1, wtree: t1, started_at: tRaise, completed_at: tRaise, status: 'issues_found', blocking_open: [fp], evidence_paths: [log] },
+          { id: 'r2', round_kind: 'full', source: 'dispatch', pass_id: 'p2', head: h2, tree: t2, wtree: t2, started_at: tClean, completed_at: tClean, status: 'clean', blocking_open: [], evidence_paths: [log] },
+        ],
+        stops: [{ at: new Date(Date.now() + 10_000).toISOString(), source: 'cap-refusal', head: h4, tree: t4, rounds: 2, cap: 2, reason: 'PR_ROUND_CAP', unresolved_blockers: [], evidence_paths: [] }],
+      }, null, 2) + '\n');
+      const emptyOpenCapRes = checkReviewSummary(work, ['--base', 'main', '--since', since, '--no-ledger']);
+      expect(emptyOpenCapRes).toBeDefined();
+      expect(emptyOpenCapRes).toContain('REVIEW_UNRECORDED_BLOCKERS');
+    } finally {
+      if (prevHome === undefined) delete process.env.GSTACK_HOME; else process.env.GSTACK_HOME = prevHome;
+      if (prevState === undefined) delete process.env.GSTACK_STATE_ROOT; else process.env.GSTACK_STATE_ROOT = prevState;
+    }
+  }, 60_000);
+
+  test('releaseReviewProblem gates saved.base on savedMatchesHead, differentiates stacked base verdicts, and rejects malformed or dash-prefixed --base args', () => {
+    const repo = makeFixtureRepo({ policy: {
+      ...DEFAULT_POLICY, merge: 'direct', release_tool: null, release_outputs: [], min_gstack_version: MERGE_KEY_VERSION,
+      changelog_fragments: { dir: 'changelog.d', required_checks: ['unit-tests'] },
+    } });
+    repos.push(repo);
+    Object.assign(repo.env, { GSTACK_MODEL_FAMILY: 'google', GSTACK_SESSION_KIND: 'spawned' });
+    const { git, work } = repo;
+    git('branch', '-m', 'main', 'master');
+    fs.writeFileSync(path.join(work, 'auth.ts'), 'export function check(x: string) {\n  return x === "ok";\n}\n');
+    git('add', 'auth.ts');
+    git('commit', '-qm', 'base on master');
+    git('push', '-qu', 'origin', 'master');
+    git('--git-dir', path.join(repo.root, 'origin.git'), 'symbolic-ref', 'HEAD', 'refs/heads/master');
+    git('push', '-q', 'origin', ':main');
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master');
+    git('checkout', '-qb', 'feat-master');
+    fs.writeFileSync(path.join(work, 'auth.ts'), 'export function check(x: string) {\n  return x.length > 0;\n}\n');
+    git('commit', '-qam', 'intro auth bug');
+    const h1 = git('rev-parse', 'HEAD');
+    const t1 = git('rev-parse', 'HEAD^{tree}');
+    const since = new Date(Date.now() - 60_000).toISOString();
+    const slugRes = runBin(repo, 'gstack-slug', ['--get', 'SLUG']);
+    expect(slugRes.status).toBe(0);
+    const slug = slugRes.out.trim();
+    const log = path.join(repo.home, 'projects', slug, 'feat-master-reviews.jsonl');
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    const fp = 'auth.ts:2:security';
+    const ledgerId = 'p1/red-team#1';
+    const tRaise = new Date(Date.now() - 30_000).toISOString();
+    fs.writeFileSync(log, JSON.stringify({
+      skill: 'review', via: 'ship', pass: 1, review_scope: 'frozen', completed: true, converged: false,
+      status: 'issues_found', issues_found: 1, critical: 1, findings_open: 1, commit_full: h1, tree: t1, wtree: t1,
+      timestamp: tRaise, review_binding: { state: 'verified', started_at: tRaise, start_wtree: t1, end_wtree: t1 },
+      findings: [{ id: ledgerId, ledger_id: ledgerId, fingerprint: fp, severity: 'CRITICAL', blocking: true, action: 'open', raised_by: 'red-team' }],
+    }) + '\n');
+    fs.writeFileSync(path.join(work, 'auth.ts'), 'export function check(x: string) {\n  return x === "verified";\n}\n');
+    git('commit', '-qam', 'fix auth bug');
+    const h2 = git('rev-parse', 'HEAD');
+    const t2 = git('rev-parse', 'HEAD^{tree}');
+    const tClean = new Date(Date.now() - 10_000).toISOString();
+    fs.appendFileSync(log, JSON.stringify({
+      skill: 'review', via: 'ship', pass: 2, review_scope: 'frozen', completed: true, converged: true,
+      status: 'clean', issues_found: 0, critical: 0, findings_open: 0, commit_full: h2, tree: t2, wtree: t2,
+      timestamp: tClean, review_binding: { state: 'verified', started_at: tClean, start_wtree: t2, end_wtree: t2 },
+      findings: [],
+    }) + '\n');
+    // Unrelated commit h3 after h2 so parent-stack at h2 differentiates from master:
+    // master..h3 contains fix commit h2 (clears), whereas parent-stack..h3 excludes h2 (fails closed!).
+    fs.writeFileSync(path.join(work, 'notes.ts'), 'export const note = 1;\n');
+    git('add', 'notes.ts');
+    git('commit', '-qm', 'unrelated commit after clean review');
+    git('branch', 'parent-stack', h2);
+    const prevHome = process.env.GSTACK_HOME;
+    const prevState = process.env.GSTACK_STATE_ROOT;
+    process.env.GSTACK_HOME = repo.home;
+    process.env.GSTACK_STATE_ROOT = repo.home;
+    try {
+      // Valid --base forms, superseded empty --base, and default master fallback all succeed.
+      expect(checkReviewSummary(work, ['--base=master', '--since', since, '--no-ledger'])).toBeUndefined();
+      expect(checkReviewSummary(work, ['--base', 'main', '--base', 'master', '--since', since, '--no-ledger'])).toBeUndefined();
+      expect(checkReviewSummary(work, ['--base', '', '--base', 'master', '--since', since, '--no-ledger'])).toBeUndefined();
+      expect(checkReviewSummary(work, ['--base=', '--base', 'master', '--since', since, '--no-ledger'])).toBeUndefined();
+      expect(checkReviewSummary(work, ['--since', since, '--no-ledger'])).toBeUndefined();
+
+      // Malformed, empty, dangling, and dash-prefixed --base args fail closed in BOTH checkReviewSummary and releaseReviewProblem.
+      const invalidBaseCases: string[][] = [
+        ['--base=--output=/tmp/x'],
+        ['--base', '--output=/tmp/x'],
+        ['--base', 'origin/--foo'],
+        ['--base=origin/--foo'],
+        ['--base', '-x'],
+        ['--base=-x'],
+        ['--base', ''],
+        ['--base='],
+        ['--base', 'origin/'],
+        ['--base', 'main..HEAD'],
+        ['--base', 'HEAD'],
+        ['--base', '--output=/tmp/x', '--base', 'master'],
+      ];
+      for (const badArgs of invalidBaseCases) {
+        expect(checkReviewSummary(work, [...badArgs, '--since', since, '--no-ledger']), 'checkReviewSummary ' + badArgs.join(' ')).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+        expect(releaseReviewProblem(work, [...badArgs, '--branch', 'feat-master', '--review-since', since]), 'releaseReviewProblem ' + badArgs.join(' ')).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+      }
+      expect(checkReviewSummary(work, ['--since', since, '--no-ledger', '--base'])).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+      expect(releaseReviewProblem(work, ['--branch', 'feat-master', '--review-since', since, '--base'])).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+
+      // Differentiating saved.base test: saved.base='parent-stack' at h3 excludes h2 from parent-stack..h3 -> refuses;
+      // saved.base='master' at h3 includes h2 in master..h3 -> succeeds!
+      saveFinishReviewContext(work, ['--base', 'parent-stack', '--review-since', since]);
+      const ctxFile = path.resolve(work, git('rev-parse', '--git-path', 'gstack/review-finish.json'));
+      expect(JSON.parse(fs.readFileSync(ctxFile, 'utf8')).base).toBe('parent-stack');
+      expect(releaseReviewProblem(work, ['--branch', 'feat-master', '--review-since', since])).toContain('REVIEW_UNRECORDED_BLOCKERS');
+
+      // Stale cross-branch saved.base test: switching to a different head/branch without --review-run ignores saved.base='parent-stack'
+      // (gated on savedMatchesHead) and falls back cleanly to defaultBaseBranch ('master').
+      git('checkout', '-qb', 'feat-other');
+      fs.writeFileSync(path.join(work, 'other.ts'), 'export const other = 1;\n');
+      git('add', 'other.ts');
+      git('commit', '-qm', 'branch switch commit');
+      const otherLog = path.join(repo.home, 'projects', slug, 'feat-other-reviews.jsonl');
+      fs.copyFileSync(log, otherLog);
+      expect(releaseReviewProblem(work, ['--branch', 'feat-other', '--review-since', since])).toBeUndefined();
+
+      // Switch back to feat-master at h3 and verify corrupted saved.base ('origin/' or '--evil') is coerced to undefined -> falls back to master.
+      git('checkout', '-q', 'feat-master');
+      const savedCtx = JSON.parse(fs.readFileSync(ctxFile, 'utf8'));
+      fs.writeFileSync(ctxFile, JSON.stringify({ ...savedCtx, base: 'origin/' }) + '\n');
+      expect(releaseReviewProblem(work, ['--branch', 'feat-master', '--review-since', since])).toBeUndefined();
+      fs.writeFileSync(ctxFile, JSON.stringify({ ...savedCtx, base: '--evil' }) + '\n');
+      expect(releaseReviewProblem(work, ['--branch', 'feat-master', '--review-since', since])).toBeUndefined();
+    } finally {
+      if (prevHome === undefined) delete process.env.GSTACK_HOME; else process.env.GSTACK_HOME = prevHome;
+      if (prevState === undefined) delete process.env.GSTACK_STATE_ROOT; else process.env.GSTACK_STATE_ROOT = prevState;
+    }
+  }, 60_000);
+
+  test('checkReviewSummary clears open blockers via clearByTrailer and shiftedRulings (p1/specialist-batched#3)', () => {
+    const repo = makeFixtureRepo({ policy: {
+      ...DEFAULT_POLICY, merge: 'direct', release_tool: null, release_outputs: [], min_gstack_version: MERGE_KEY_VERSION,
+      changelog_fragments: { dir: 'changelog.d', required_checks: ['unit-tests'] },
+    } });
+    repos.push(repo);
+    Object.assign(repo.env, { GSTACK_MODEL_FAMILY: 'google', GSTACK_SESSION_KIND: 'spawned', GSTACK_APPROVALS_MIRROR: '0' });
+    const { work, git } = repo;
+    git('checkout', '-qb', 'feat-trailer-shift');
+    fs.writeFileSync(path.join(work, 'app.ts'), 'export const a = 1;\nexport const b = 2;\nexport const c = 3;\n');
+    git('add', 'app.ts');
+    git('commit', '-qm', 'intro app changes');
+    const h1 = git('rev-parse', 'HEAD');
+    const t1 = git('rev-parse', 'HEAD^{tree}');
+    const since = new Date(Date.now() - 60_000).toISOString();
+    const slugRes = runBin(repo, 'gstack-slug', ['--get', 'SLUG']);
+    expect(slugRes.status).toBe(0);
+    const slug = slugRes.out.trim();
+    const log = path.join(repo.home, 'projects', slug, 'feat-trailer-shift-reviews.jsonl');
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    const trailerId = 'p1/outside-voice#1';
+    const trailerFp = 'app.ts:1:logic';
+    const shiftedId = 'p1/outside-voice#2';
+    const shiftedOldFp = 'app.ts:3:style';
+    const shiftedNewFp = 'app.ts:4:style';
+    const tRaise = new Date(Date.now() - 30_000).toISOString();
+    fs.writeFileSync(log, JSON.stringify({
+      skill: 'review', via: 'ship', pass: 1, review_scope: 'frozen', completed: true, converged: false,
+      status: 'issues_found', issues_found: 2, critical: 2, findings_open: 2, commit_full: h1, tree: t1, wtree: t1,
+      timestamp: tRaise, review_binding: { state: 'verified', started_at: tRaise, start_wtree: t1, end_wtree: t1 },
+      findings: [
+        { id: trailerId, ledger_id: trailerId, fingerprint: trailerFp, severity: 'CRITICAL', blocking: true, action: 'open', raised_by: 'outside-voice' },
+        { id: shiftedId, ledger_id: shiftedId, fingerprint: shiftedOldFp, severity: 'CRITICAL', blocking: true, action: 'open', raised_by: 'outside-voice' },
+      ],
+    }) + '\n');
+    // Owner rules shiftedOldFp at h1 before line 3 shifts down to line 4
+    const ruleRes = runBin(repo, 'gstack-approvals', [
+      'rule', '--finding', shiftedOldFp, '--head', h1, '--reason', 'accepted style', '--words', 'ship style', '--by', 'Captain Fixture (FX-1)',
+    ]);
+    expect(ruleRes.status, ruleRes.err).toBe(0);
+    // Commit h2 shifts line 3 -> line 4 by inserting a line above and fixes app.ts:1:logic with a Review-Finding trailer
+    fs.writeFileSync(path.join(work, 'app.ts'), '// header\nexport const a = 10;\nexport const b = 2;\nexport const c = 3;\n');
+    git('add', 'app.ts');
+    git('commit', '-qm', 'fix logic with trailer and shift style line', '--trailer', `Review-Finding: ${trailerId} reader=outside-voice`);
+    const h2 = git('rev-parse', 'HEAD');
+    const t2 = git('rev-parse', 'HEAD^{tree}');
+    const tClean = new Date(Date.now() - 10_000).toISOString();
+    // Pass 2 clean repeat review (with range_base: h1 so clearByReview cannot clear trailerId — only clearByTrailer can!)
+    // plus re-raised shiftedNewFp on an adversarial row cleared via shiftedRulings
+    fs.appendFileSync(log, JSON.stringify({
+      skill: 'review', via: 'ship', pass: 2, range_base: h1, review_scope: 'frozen', completed: true, converged: true,
+      status: 'clean', issues_found: 0, critical: 0, findings_open: 0, commit_full: h2, tree: t2, wtree: t2,
+      timestamp: tClean, review_binding: { state: 'verified', started_at: tClean, start_wtree: t2, end_wtree: t2 },
+      findings: [],
+    }) + '\n');
+    const prevHome = process.env.GSTACK_HOME;
+    const prevState = process.env.GSTACK_STATE_ROOT;
+    process.env.GSTACK_HOME = repo.home;
+    process.env.GSTACK_STATE_ROOT = repo.home;
+    try {
+      // 1. trailerId cleared via clearByTrailer (range_base: h1 rules out clearByReview); shiftedOldFp ruled directly at h1
+      expect(checkReviewSummary(work, ['--base', 'main', '--since', since, '--no-ledger'])).toBeUndefined();
+      // 2. Re-raised shiftedNewFp at h2 (after line 3 shifted unchanged to line 4) clears via shiftedRulings in an isolated repo
+      const repo2 = makeFixtureRepo({ policy: {
+        ...DEFAULT_POLICY, merge: 'direct', release_tool: null, release_outputs: [], min_gstack_version: MERGE_KEY_VERSION,
+        changelog_fragments: { dir: 'changelog.d', required_checks: ['unit-tests'] },
+      } });
+      repos.push(repo2);
+      Object.assign(repo2.env, { GSTACK_MODEL_FAMILY: 'google', GSTACK_SESSION_KIND: 'spawned', GSTACK_APPROVALS_MIRROR: '0' });
+      repo2.git('checkout', '-qb', 'feat-shifted-only');
+      fs.writeFileSync(path.join(repo2.work, 'app.ts'), 'export const a = 1;\nexport const b = 2;\nexport const c = 3;\n');
+      repo2.git('add', 'app.ts');
+      repo2.git('commit', '-qm', 'intro app');
+      const sh1 = repo2.git('rev-parse', 'HEAD');
+      expect(runBin(repo2, 'gstack-approvals', [
+        'rule', '--finding', shiftedOldFp, '--head', sh1, '--reason', 'accepted style', '--words', 'ship style', '--by', 'Captain Fixture (FX-1)',
+      ]).status).toBe(0);
+      fs.writeFileSync(path.join(repo2.work, 'app.ts'), '// header\nexport const a = 1;\nexport const b = 2;\nexport const c = 3;\n');
+      repo2.git('add', 'app.ts');
+      repo2.git('commit', '-qm', 'shift line 3 to line 4');
+      const sh2 = repo2.git('rev-parse', 'HEAD');
+      const st2 = repo2.git('rev-parse', 'HEAD^{tree}');
+      const slug2 = runBin(repo2, 'gstack-slug', ['--get', 'SLUG']).out.trim();
+      const log2 = path.join(repo2.home, 'projects', slug2, 'feat-shifted-only-reviews.jsonl');
+      fs.mkdirSync(path.dirname(log2), { recursive: true });
+      fs.writeFileSync(log2, JSON.stringify({
+        skill: 'review', via: 'ship', pass: 1, review_scope: 'frozen', completed: true, converged: true,
+        status: 'clean', issues_found: 0, critical: 0, findings_open: 0, commit_full: sh2, tree: st2, wtree: st2,
+        timestamp: tClean, review_binding: { state: 'verified', started_at: tClean, start_wtree: st2, end_wtree: st2 },
+        findings: [],
+      }) + '\n' + JSON.stringify({
+        skill: 'adversarial-review', via: 'ship', pass: 1, review_scope: 'frozen', completed: true,
+        status: 'issues_found', issues_found: 1, critical: 1, findings_open: 1, commit_full: sh2, tree: st2, wtree: st2,
+        timestamp: new Date(Date.now() - 5_000).toISOString(),
+        findings: [{ id: 'p1/outside-voice#9', ledger_id: 'p1/outside-voice#9', fingerprint: shiftedNewFp, severity: 'CRITICAL', blocking: true, action: 'open', raised_by: 'outside-voice' }],
+      }) + '\n');
+      process.env.GSTACK_HOME = repo2.home;
+      process.env.GSTACK_STATE_ROOT = repo2.home;
+      expect(checkReviewSummary(repo2.work, ['--base', 'main', '--since', since, '--no-ledger'])).toBeUndefined();
+      // Negative control: re-raising the finding after editing the ruled line itself breaks shiftedRulings
+      fs.writeFileSync(path.join(repo2.work, 'app.ts'), '// header\nexport const a = 1;\nexport const b = 2;\nexport const c = 999;\n');
+      repo2.git('add', 'app.ts');
+      repo2.git('commit', '-qm', 'edit shifted line');
+      const sh3 = repo2.git('rev-parse', 'HEAD');
+      const st3 = repo2.git('rev-parse', 'HEAD^{tree}');
+      fs.appendFileSync(log2, JSON.stringify({
+        skill: 'adversarial-review', via: 'ship', pass: 2, review_scope: 'frozen', completed: true,
+        status: 'issues_found', issues_found: 1, critical: 1, findings_open: 1, commit_full: sh3, tree: st3, wtree: st3,
+        timestamp: new Date(Date.now() - 2_000).toISOString(),
+        findings: [{ id: 'p2/outside-voice#10', ledger_id: 'p2/outside-voice#10', fingerprint: shiftedNewFp, severity: 'CRITICAL', blocking: true, action: 'open', raised_by: 'outside-voice' }],
+      }) + '\n');
+      expect(checkReviewSummary(repo2.work, ['--base', 'main', '--since', since, '--no-ledger'])).toContain('REVIEW_UNRECORDED_BLOCKERS');
+    } finally {
+      if (prevHome === undefined) delete process.env.GSTACK_HOME; else process.env.GSTACK_HOME = prevHome;
+      if (prevState === undefined) delete process.env.GSTACK_STATE_ROOT; else process.env.GSTACK_STATE_ROOT = prevState;
+    }
+  }, 60_000);
 });
