@@ -277,7 +277,7 @@ test('review finalization ownership: late findings use Fix-First before the boun
   const flat = skill.replace(/\s+/g, ' ');
   const markers = [
     '## Step 5: Fix-First Review',
-    'Structured approval does not waive advisory/test_stub ASK gates',
+    'Structured approval does not waive advisory note-only bounds or `test_stub` ASK gates',
     '## Step 5.8: Persist Eng Review result',
     'Edited: increment CYCLES once',
     'No edits: after a full pass, fill the record below',
@@ -407,9 +407,9 @@ test('review confidence uses its severity labels without an undefined P0 excepti
   for (const row of [
     /\| 9-10 \|[^|]*\| Show normally \|/, /\| 7-8 \|[^|]*\| Show normally \|/,
     /\| 5-6 \|[^|]*\| Show with caveat/, /\| 3-4 \|[^|]*\| Suppress from main report/,
-    /\| 1-2 \|[^|]*\| Only report a suspected release-blocking catastrophe/,
+    /\| 1-2 \|[^|]*\| Suppress\. If a catastrophic risk is suspected, read the code and verify a reachable path first before reporting\./,
   ]) expect(flat).toMatch(row);
-  expect(flat).toMatch(/explicitly speculative/i);
+  expect(flat).not.toMatch(/explicitly speculative/i);
   expect(flat).toMatch(/the finding is unverified/i);
   expect(flat).toContain('file:line');
   expect(flat).toMatch(/force its confidence to 4-5/i);
@@ -554,7 +554,7 @@ for (const skillName of ['review', 'ship']) {
     expect(flat).toMatch(/advisory findings count in the stats `findings` field/i);
     expectMentions(flat, [['only', 'specialist', 'findings']], 'flat');
     expectMentions(flat, [['not', 'specialist', 'core-only']], 'flat');
-    expect(flat).toContain('ASK-only');
+    expect(flat).toContain('note-only');
   });
 
   test(`${skillName} clarity: shared-code reuse gives executable decisions and retains checker safeguards`, () => {

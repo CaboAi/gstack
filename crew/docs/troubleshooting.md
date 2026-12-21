@@ -334,8 +334,7 @@ overshoot is bounded by the misprojection of work admitted before the stop.
 **Fix.** The run ended status=incomplete with a resumable record. Before resuming or asking
 for a raise, audit what spend bought against existing receipts, prior findings (including
 triaged notes), CI status, and remaining commitments, and diagnose any underlying defect
-or waste first (deferring any fix that needs additional budget until authorized resume). Under a crew, routine in-scope engineering cap adjustments within crew share
-belong to the Captain (and crew share gaps go to the workflow/org orchestrator), never an
+or waste first (deferring any fix that needs additional budget until authorized resume). Under a crew, explicit non-owner cap adjustments belong to the Captain, never an
 owner picker; escalate to the owner only for an explicit owner-set cap or restriction,
 external spend, or another owner-only hold (or when running without a Captain). Run the
 printed `RECOVER:` line through the supported resume command with
@@ -639,6 +638,23 @@ not written.
 
 **Fix.** Fix the findings file, not the claim, and log again. Omit the claimed
 fields and let the row be derived from the file.
+
+<a id="review-hybrid-findings-refused"></a>
+### `REVIEW_HYBRID_FINDINGS_REFUSED`
+
+**Meaning.** `gstack-review-log` was invoked with `--findings <file>` while the JSON payload also carried non-empty inline `findings`. Combining both creates a hybrid derived row that downstream convergence and receipt verification reject, so the write is refused immediately without consuming the start token. **Fix.** Omit inline `findings` when passing `--findings <file>` (or remove `--findings` to log inline findings) and retry with the same `--finish <token>`.
+
+<a id="review-finish-token-missing"></a>
+### `REVIEW_FINISH_TOKEN_MISSING`
+
+**Meaning.** `gstack-review-log` received a completed `/ship` review row
+(`skill: "review"`, `via: "ship"`, `completed: true`) without a `--finish <token>`
+argument. Without the matching start token from `gstack-review-log --start review`,
+the logger cannot bind the reviewed working tree, which would leave an uncaptured
+row that breaks convergence verification and Step 11.5. Nothing was written.
+
+**Fix.** Pass `--finish <token>` using the UUID printed by `gstack-review-log --start review`
+(or stored in `pass-manifest.json` under `log_starts`) and rerun `gstack-review-log`.
 
 <a id="gate-rev-stale"></a>
 ### `GATE_REV_STALE`
@@ -2828,7 +2844,7 @@ origin cannot be reached, from its local stable ref and release tags.
 ### `PUSH_REFUSED`
 
 **Meaning.** `gstack-ship-release push` stopped before `git push` ran and
-ended with `PUSH: failed reason=PUSH_REFUSED`: a usage error, HEAD on another
+ended with `PUSH: failed reason=PUSH_REFUSED`: an unattended session (`GSTACK_SESSION_KIND=unattended`), a usage error, HEAD on another
 branch than Step 1 saved, the unanswered one-time pre-push offer, open gate
 findings on a ready PR, sealed output, the early secrets scan, the pre-push
 guards, or a never-pushed branch name that is not plain words. Nothing was
@@ -4654,14 +4670,24 @@ when reading the branch round ledger throws. Once a PR is open,
 in `lib/pr-review-history.ts`), falling back to the branch ledger if history
 fails (or `first (history unavailable: …)` when neither has recorded rounds),
 where `read-only` is a historical PR-body route label only, not permission for
-a third automated review pass (still refused at dispatch with `PR_ROUND_CAP`).
+a third automated review pass (still refused at dispatch with `PR_ROUND_CAP`
+without exact-HEAD owner authorization).
 
 **Fix.** Do not restart `/gstack-ship` with a fresh `--run` ID or edit files
 to bypass the cap: editing after review invalidates exact-revision clean credit
 without resetting round counts. Escalate to the lane's Captain or owner to
-decide whether to park or ship with explicit disposition. There are no round grants (GST-3562 part 4), so this
-never triggers an owner ask for another review round
-([review-policy.md](../../docs/review-policy.md#rounds-per-pull-request)). An open non-gate blocking finding still needs a ruled note via
+decide whether to park, authorize one non-mutating read-only final verification
+review of the exact clean committed `HEAD`, or ship with explicit disposition.
+There are no round grants (GST-3562 part 4), so this never triggers an owner ask
+for another fix round
+([review-policy.md](../../docs/review-policy.md#rounds-per-pull-request)). When
+a clean committed `HEAD` qualifies for read-only verification and lacks only
+owner authorization, `HUMAN_DISPOSITION_REQUIRED` prints the exact command:
+`gstack-approvals add --ask "Authorize one read-only final verification review at <HEAD>" --scope "read_only_review <HEAD>" --words "<owner exact words>" --by "<owner>" --outcome approved`.
+That approval admits one non-mutating full review bound to that exact `HEAD`
+and clean working tree without resetting fix-round counts (no fix round follows
+it; dirty trees, wrong-HEAD approvals, `--by gstack`, same-head unruled
+blockers, and hard permanent stop locks still fail closed). An open non-gate blocking finding still needs a ruled note via
 `gstack-approvals rule` to ship (a gate finding carrying a `gate_id` is never
 closed by `rule` and requires `gstack-approvals gate` with the owner's words,
 [gate dispositions](../../docs/ship-policy.md#gate-dispositions)): the Captain

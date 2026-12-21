@@ -254,9 +254,17 @@ Chromium (`SKIP browser (lazy; gstack-browser-ensure installs on first use)`)
 tried to install it through `bun x playwright install chromium` under setup's
 lock, or Chromium is installed but does not launch.
 
-**Fix.** Read the installer output above: offline or proxied machines need
-network access to the Playwright CDN; on Ubuntu 24.04+ an AppArmor
-user-namespace error needs `GSTACK_CHROMIUM_NO_SANDBOX=1`; then re-run
+**Fix.** Read the diagnostic line above: on minimal Linux hosts missing shared
+libraries (such as `libglib-2.0.so.0` or `libnss3.so`), install OS browser
+dependencies (`cd <checkout> && bun x playwright install-deps chromium` or
+`<checkout>/bin/gstack-browser-ensure --with-deps` on Debian/Ubuntu, or your
+distro's package manager on Fedora/openSUSE/Arch/Alpine, exporting
+`GSTACK_CHROMIUM_PATH` for both readiness checks and browser skills when using
+system Chromium on Alpine/musl); offline or proxied machines need network access
+to the Playwright CDN; on Linux hosts that block unprivileged user namespaces
+(AppArmor / seccomp), prefer a Chromium-specific AppArmor profile or allow user
+namespaces, or export `GSTACK_CHROMIUM_NO_SANDBOX=1` for trusted pages only so
+it applies to both the readiness check and browser skill runs; then re-run
 `<checkout>/bin/gstack-browser-ensure`. `--with-browser` on the installer
 front-loads the install on machines that want it now.
 
@@ -4551,6 +4559,42 @@ if unknown, then refresh once.
 options. Verify the target, permissions, and supplied facts, then refresh.
 Observed rows alone are not a complete list.
 
+## Voice Preview Gate codes
+
+These codes come from `bin/gstack-preview-gate` and `lib/voice-preview/preview-gate.ts`.
+
+<a id="voice-preview-public-forbidden"></a>
+### `VOICE_PREVIEW_PUBLIC_FORBIDDEN`
+**Meaning.** Refused to stage or publish a voice preview with `access_mode: "public"`; voice previews require private access (HTTP 403, exit 3). **Fix.** Set `access_mode` to `private_only`, `org`, or `people` and retry.
+
+<a id="voice-preview-revoked"></a>
+### `VOICE_PREVIEW_REVOKED`
+**Meaning.** The requested preview revision was revoked by a newer atomic cutover or manual teardown (HTTP 410, exit 1). **Fix.** Request a fresh one-time redeem link for the active revision; revocation immediately stops all further retrieval and cannot recall copies previously downloaded to a local device.
+
+<a id="voice-preview-expired"></a>
+### `VOICE_PREVIEW_EXPIRED`
+**Meaning.** The preview revision or viewer session exceeded its TTL and is no longer served (HTTP 410, exit 1). **Fix.** Stage and confirm a new preview revision and mint a fresh one-time redeem link; expiry stops all further retrieval and cannot recall previously downloaded local copies.
+
+<a id="voice-preview-token-used"></a>
+### `VOICE_PREVIEW_TOKEN_USED`
+**Meaning.** The one-time preview redeem token was already consumed and cannot be replayed (HTTP 410, exit 1). **Fix.** Use the existing authenticated session or mint a new one-time redeem token for the active revision.
+
+<a id="voice-preview-token-expired"></a>
+### `VOICE_PREVIEW_TOKEN_EXPIRED`
+**Meaning.** The one-time preview redeem token is invalid, expired past its 5-minute redeem window, or bound to a different revision (HTTP 410, exit 1). **Fix.** Mint a fresh one-time redeem token for the current active revision and open it within 5 minutes.
+
+<a id="voice-preview-cas-conflict"></a>
+### `VOICE_PREVIEW_CAS_CONFLICT`
+**Meaning.** Atomic compare-and-swap on `preview-state.json` failed because another writer changed the manifest concurrently (HTTP 409, exit 1). **Fix.** Inspect `gstack-preview-gate status --json`, run `reconcile` if needed, and retry against the current generation.
+
+<a id="voice-preview-reconcile-needed"></a>
+### `VOICE_PREVIEW_RECONCILE_NEEDED`
+**Meaning.** An interrupted mid-cutover state or stale published port remains recorded in `preview-state.json` (HTTP 409, exit 3). **Fix.** Run `gstack-preview-gate reconcile` to unpublish superseded ports and restore a single active revision before continuing.
+
+<a id="voice-preview-unavailable"></a>
+### `VOICE_PREVIEW_UNAVAILABLE`
+**Meaning.** The preview gateway state directory or loopback upstream app is unavailable or rejected by validation (HTTP 503, exit 3). **Fix.** Confirm the upstream app listens on loopback IPv4 (`127.0.0.1`) and check `gstack-preview-gate status --json`.
+
 ## Uninstall
 
 ### `gstack-uninstall: refusing to delete <folder>: <checkout> has uncommitted changes` (or `has commits no remote-tracking branch contains`, `registers the locked worktree <path>`)
@@ -4678,7 +4722,7 @@ matching section in the crew guide.
 
 <a id="restamp-release-tool-failed"></a>[`restamp-release-tool-failed`](../crew/docs/troubleshooting.md#restamp-release-tool-failed) · <a id="restamp-unstaged-edits"></a>[`restamp-unstaged-edits`](../crew/docs/troubleshooting.md#restamp-unstaged-edits) · <a id="restamp-version-source"></a>[`restamp-version-source`](../crew/docs/troubleshooting.md#restamp-version-source) · <a id="result-findings-missing"></a>[`result-findings-missing`](../crew/docs/troubleshooting.md#result-findings-missing) · <a id="result-receipt-missing"></a>[`result-receipt-missing`](../crew/docs/troubleshooting.md#result-receipt-missing) · <a id="review-diff-too-large"></a>[`review-diff-too-large`](../crew/docs/troubleshooting.md#review-diff-too-large)
 
-<a id="review-diff-unreadable"></a>[`review-diff-unreadable`](../crew/docs/troubleshooting.md#review-diff-unreadable) · <a id="review-exclude-keep-too-large"></a>[`review-exclude-keep-too-large`](../crew/docs/troubleshooting.md#review-exclude-keep-too-large) · <a id="review-exclude-reference"></a>[`review-exclude-reference`](../crew/docs/troubleshooting.md#review-exclude-reference) · <a id="review-loop-exception-invalid"></a>[`review-loop-exception-invalid`](../crew/docs/troubleshooting.md#review-loop-exception-invalid) · <a id="review-plan-stopped"></a>[`review-plan-stopped`](../crew/docs/troubleshooting.md#review-plan-stopped) · <a id="review-scope-input"></a>[`review-scope-input`](../crew/docs/troubleshooting.md#review-scope-input)
+<a id="review-diff-unreadable"></a>[`review-diff-unreadable`](../crew/docs/troubleshooting.md#review-diff-unreadable) · <a id="review-exclude-keep-too-large"></a>[`review-exclude-keep-too-large`](../crew/docs/troubleshooting.md#review-exclude-keep-too-large) · <a id="review-exclude-reference"></a>[`review-exclude-reference`](../crew/docs/troubleshooting.md#review-exclude-reference) · <a id="review-finish-token-missing"></a>[`review-finish-token-missing`](../crew/docs/troubleshooting.md#review-finish-token-missing) · <a id="review-hybrid-findings-refused"></a>[`review-hybrid-findings-refused`](../crew/docs/troubleshooting.md#review-hybrid-findings-refused) · <a id="review-loop-exception-invalid"></a>[`review-loop-exception-invalid`](../crew/docs/troubleshooting.md#review-loop-exception-invalid) · <a id="review-plan-stopped"></a>[`review-plan-stopped`](../crew/docs/troubleshooting.md#review-plan-stopped) · <a id="review-scope-input"></a>[`review-scope-input`](../crew/docs/troubleshooting.md#review-scope-input)
 
 <a id="review-scope-ledger"></a>[`review-scope-ledger`](../crew/docs/troubleshooting.md#review-scope-ledger) · <a id="review-scope-range"></a>[`review-scope-range`](../crew/docs/troubleshooting.md#review-scope-range) · <a id="review-status-mismatch"></a>[`review-status-mismatch`](../crew/docs/troubleshooting.md#review-status-mismatch) · <a id="route-bounded-refused"></a>[`route-bounded-refused`](../crew/docs/troubleshooting.md#route-bounded-refused) · <a id="route-mechanical-refused"></a>[`route-mechanical-refused`](../crew/docs/troubleshooting.md#route-mechanical-refused) · <a id="route-sidecar-refused"></a>[`route-sidecar-refused`](../crew/docs/troubleshooting.md#route-sidecar-refused)
 

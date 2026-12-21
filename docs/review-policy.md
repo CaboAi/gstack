@@ -10,12 +10,39 @@ instead of restating it. A one-line crew rule is enough:
 
 ## The blocking floor
 
-A finding is **blocking** when it is a CRITICAL defect: it would fail a test,
-break production, or lose data or secrets. Everything else is below the floor:
-an advisory, an informational item, a test finding (category `testing`: a gap,
-a weak or flaky test), a wording or naming note, a style or simplification
-suggestion. Below-floor findings are reported, never fixed after pass 1 of a
-ship, and never earn another review pass.
+A finding **hard-blocks** (even if rare) when it would fail a test, break
+production, or lose data or secrets — specifically credible catastrophic or
+one-way consequences (data loss, data corruption, intrusion, privacy or
+authority/trust-boundary breaches, or enabling them), unreadable or tampered
+review evidence, a protected-gate failure, or a reopened real harm.
+For ordinary, bounded, reversible non-security behavior bugs, do not impose
+discretionary vetoes or extra re-review loops: weigh actual impact, frequency,
+detectability, rollback path, and delay versus `main`; record and assign
+follow-up, and ship with known issues.
+
+**One shared rule — visibility vs blocking (`lib/review-finding-state.ts`):**
+severity words alone never veto a release. An authorized nonblocking note
+(`blocking: false`, `action: "noted"` for ordinary reversible risk, even when
+tagged `severity: "CRITICAL"`) stays **visible** in `findings` and in
+`gstack-review-read`'s `nonblocking_notes` (never hidden or rewritten as fixed)
+with no release veto across `gstack-review-read`, `gstack-review-plan`,
+`gstack-review-scope`, `gstack-ship-receipt`, `review-trailer-clearing`,
+`review-clean-row-dedupe`, and `pr-review-history`. Catastrophic/one-way,
+reopened, unclassified (missing `blocking: false`), in-diff deferred
+`CRITICAL`, and protected-gate findings remain hard blockers across every
+consumer.
+
+**Interactive acceptance vs protected gates:** on a string-tagged gate finding
+(`gate: "<tag>"`), `gstack-review-log` honors interactive `restored` or `kept`
+with a non-empty `reason` when it stamps `actor: "interactive"` at write time.
+Bare `kept` (missing or empty `reason`), boolean `gate: true`,
+unattended/spawned/headless sessions, and derived (`--findings`) rows stay
+`open` and require a verified `gstack-approvals gate` disposition.
+
+Everything else is below the floor: an advisory, an informational item, a test
+finding (category `testing`: a gap, a weak or flaky test), a wording or naming
+note, a style or simplification suggestion. Below-floor findings are reported,
+never fixed after pass 1 of a ship, and never earn another review pass.
 
 Three words cover every finding, and the loop budgets by them: a **blocker** is
 the intended case gone wrong (the floor above); a **should** is a real bug a
@@ -35,7 +62,11 @@ the pointer. Independent agreement between reviewers is the strongest signal.
 
 Every reviewer prompt gstack dispatches (the core checklist, each specialist,
 the Red Team, the outside voice) carries this definition: CRITICAL means the
-floor above; everything else is INFORMATIONAL. Data loss, a trust-boundary
+floor above; everything else is INFORMATIONAL. Asking for a block or
+discretionary recheck requires explaining concretely (1) what can break for
+whom, (2) how this change causes it, and (3) evidence (test or code path) — or
+what specific unresolved risk the next check settles; speculation, duplicates,
+and preferences do not block or trigger automatic restarts. Data loss, a trust-boundary
 bypass and uncapped spend stay forced CRITICAL (the sideways sweep rule); no
 lane, specialist, dedup or saved decision downgrades them.
 
@@ -76,7 +107,7 @@ incomplete coverage, which blocks until the reviewer is rerun.
 1. **Pass 1 reviews the whole diff** against the merge base. Every finding goes
    through `gstack-review-scope classify`, which stamps it with `locus` (`diff`:
    a hunk the PR changed, with three lines of context; `outside`: anything else),
-   `kind`, `blocking` and `scope`. Findings in the diff are `fix`. A blocking
+   `kind`, `blocking` and `scope`. Actionable defects in the diff are `fix`; advisories and optional nits (`style`, `naming`, `wording`, `simplification`, preference) stay `note` from pass 1 on (never auto-edited, never an interactive ASK, never a Pass-2 trigger). A blocking
    finding in code the PR did not change is `defer`: `gstack-review-scope defer`
    records it for the PR and files no issue, and the PR body lists it under
    `## Deferred findings`. Deferred findings never become issues; work someone
@@ -90,23 +121,30 @@ incomplete coverage, which blocks until the reviewer is rerun.
    for every reviewer (the gate scan and QA probes keep the whole candidate) and
    classifies with `--range-base`. Only a blocking finding in that range or in
    the diff is `fix`; every below-floor finding is a `note`.
-3. **Two rounds is the cap** (R51): a full pass is a round of this table, and
-   /gstack-ship plans no fix-check (GST-3562 A) and no [scoped pass](#scoped-pass)
+3. **Two rounds is the cap** under `review_cap_mode=fixed2` opt-out (R51); under
+   default `review_cap_mode=convergence` ([rounds per pull request](#rounds-per-pull-request)),
+   continuation past two rounds is convergence-gated on strictly falling unique
+   root causes and severity, stopping on non-convergence/churn, safety stops,
+   explicit caller limits, or explicit owner holds. A full pass is a round of
+   this table, and /gstack-ship plans no fix-check (GST-3562 A) and no [scoped pass](#scoped-pass)
    (GST-3562 part 3). Any code change after round 1, blocking, gate-class
-   or below the floor, gets a full round 2 on the range. After round 2 the run
-   finishes with its open notes listed in the PR body and receipt (an owner-ruled
-   note is closed and listed: [ruled notes](ship-policy.md#ruled-notes)), or stops for
-   the lane's Captain when a blocking finding is open, naming it (path, severity,
-   problem). The durable branch dispatch gate (`lib/branch-review-rounds.ts`)
-   mechanically refuses any third automated full review round before dispatch once
-   two rounds are recorded on the branch — across pre-PR restarts, fresh `--run`
-   IDs, and retries — emitting `PR_ROUND_CAP` / `HUMAN_DISPOSITION_REQUIRED`
-   instead of launching another full review. The cap limits fix rounds, not Step 11's voices: on gate
+   or below the floor, gets a full round 2 on the range. When the active policy
+   stops the loop (after round 2 under `fixed2`, or on non-convergence, safety
+   stop, explicit caller limit, or explicit owner hold under `convergence`), the
+   run finishes with its open notes listed in the PR body and receipt (an
+   owner-ruled note is closed and listed: [ruled notes](ship-policy.md#ruled-notes)),
+   or stops for the lane's Captain when a blocking finding is open, naming it
+   (path, severity, problem). Under `fixed2`, the durable branch dispatch gate
+   (`lib/branch-review-rounds.ts`) mechanically refuses any third automated full
+   review round before dispatch once two rounds are recorded on the branch —
+   across pre-PR restarts, fresh `--run` IDs, and retries — emitting
+   `PR_ROUND_CAP` / `HUMAN_DISPOSITION_REQUIRED` instead of launching another
+   full review. The cap limits fix rounds, not Step 11's voices: on gate
    class a stop waits for Step 11's adversarial, outside and targeted voices
    (`NEXT: voices`), so gate code never reaches "ship with open notes" without
    them (GST-967), and so does a loop that is done (HARN-92): a clean pass before
    Step 11 ran plans `NEXT: voices`, never `NEXT: done`, so the plan, Step 11's
-   `pass --voices` and the receipt agree that the head still owes them. The cap approves nothing. This two-round cap applies across every head,
+   `pass --voices` and the receipt agree that the head still owes them. The cap approves nothing. Round tracking applies across every head,
    pre-PR restart, fresh `--run` ID, and `/gstack-ship` run by taking the
    maximum of the durable branch round ledger and PR-body history ([rounds per
    pull request](#rounds-per-pull-request)).
@@ -122,6 +160,13 @@ incomplete coverage, which blocks until the reviewer is rerun.
    needs the read. An executable, symlink or gitlink file in that
    range, or a commit the gate scan tags there (a `[skip ci]` message), still
    stops. Any other code edit after review costs the next round.
+
+<a id="convergence-and-rethink"></a>
+### Convergence and rethink
+
+This guidance applies to both pre-PR and post-PR review-fix loops and is strictly advisory (it adds no round counter, ledger, form, or hard stop, and never waives the blocking floor or safety checks):
+
+As fixes converge, narrow rechecks to the fix and affected behavior. If the same root cause recurs AND fixes keep adding exceptions (often visible by rounds 4–6), stop patching: trace the failing cases and simplify or replace the design while keeping regression tests. Past ten, challenge the design unless concrete risks are shrinking; a count alone never forces another review, rewrite, or merge.
 
 <a id="rounds-per-pull-request"></a>
 ### Rounds per pull request (R51, GST-2673)
@@ -447,7 +492,7 @@ stop goes to the owner as before. Every other stop still stops.
 | Class | Qualifies when | What happens next |
 |---|---|---|
 | `scoped-fix-check` | Removed with fix-check grants (GST-3562 part 4). | `record` refuses it (exit 3): a convergence or `fixed2` cap stop goes to the lane's Captain, who ships it with notes or parks it. |
-| `test-timeout-fix` | Every changed line is in a test file and only raises a timeout value: the value of a timeout key (`timeout: 5_000`, `setDefaultTimeout(5_000)`, `--timeout=5000`) or bun's and jest's trailing per-test argument, only on the line that opens the test call itself (`test('…', () => {…}, 30_000);`, likewise `it(` and `describe(`). A multi-line test's closing `}, 30_000);` does not qualify and stops for the owner. A line with `expect`, `assert` or a comparison never qualifies. | The gate scan's relaxation finding takes the printed `GATE_DISPOSITION: kept` reason instead of `open`. |
+| `test-timeout-fix` | Every changed line is in a test file and only raises a timeout value: the value of a timeout key (`timeout: 5_000`, `setDefaultTimeout(5_000)`, `--timeout=5000`) or bun's and jest's trailing per-test argument, only on the line that opens the test call itself (`test('…', () => {…}, 30_000);`, likewise `it(` and `describe(`). A multi-line test's closing `}, 30_000);` does not qualify and stops for the owner. A line with `expect`, `assert` or a comparison never qualifies. | In an interactive session (logger-stamped `actor: "interactive"`), the gate scan's string-tagged relaxation finding takes the printed `GATE_DISPOSITION: kept` with its non-empty reason instead of `open`; unattended/spawned/headless and derived (`--findings`) sessions log `open` and require a verified `gstack-approvals gate` disposition (bare `kept` or boolean `gate: true` never clears a protected gate). |
 | `pregate-flake-rerun` | One rerun of a failed pregate case at the same tree (CREW rule 16). One per branch. | Green counts as flaky. Red again is a real failure. |
 | `autoplan-regate` | An edit to the plan file made after the owner's answer, or after the revise that took their changes, while the reviewed plan itself is unchanged. The edit only adds lines, all inside the plan's `## ELI5` section (an added `## ELI5` heading opens one), and no added line holds a number or a word for spend, cost, budget, price, cap, credits, limit, max, arm, model, judge, verdict, threshold, bar, trial, sample, stop rule, paid or eval. A removed or reworded line, or a line added anywhere else, goes to the owner. The carry exports the reviewed plan, so the added explanation is never built. | `gstack-autoplan` carries the owner's words (`reason=no-stop autoplan-regate: …`) and writes `<run>/no-stop.json`. `gstack-no-stop import` adds it to the branch's ledger. |
 
@@ -794,10 +839,13 @@ the specialists, audits and watchers at the host default too
 - Standard reads thresholds on runtime lines, not the whole diff, so a test-heavy
   diff with few runtime lines dispatches fewer specialists.
 - R51: size never raises the depth; non-risky code is light at any size, and a risk
-  class makes it full. Two rounds is the hard cap: the durable branch round ledger
-  mechanically refuses any third automated full dispatch (`PR_ROUND_CAP`) and
-  escalates for Captain/human disposition, while a light pass whose below-floor
-  fixes change no runtime lines is done.
+  class makes it full. Under default `review_cap_mode=convergence`, automated
+  rounds continue while unique root causes and severity fall and stop on
+  non-convergence/churn, safety stops, explicit caller limits, or explicit owner
+  holds; under `fixed2` opt-out, the durable branch round ledger mechanically
+  refuses any third automated full dispatch (`PR_ROUND_CAP`) and escalates for
+  Captain/human disposition, while a light pass whose below-floor fixes change
+  no runtime lines is done.
 - A JSON, CSV, TSV or raster data file no code names is docs, not runtime (GSTA-167
   part 4a). A binary image no code names is no longer a `binary_code_path` error
   that forces full depth; one that code names still is.
@@ -1284,15 +1332,15 @@ and a later reader agree on what was flagged:
 <a id="porting-a-contributors-work"></a>
 ## Crediting a contributor's lines
 
-Outside PRs, other than docs-only PRs for people, are rewritten from main rather than
-ported ([CONTRIBUTING.md](../CONTRIBUTING.md#how-a-contributors-pr-lands)). When a rewrite
-carries a contributor's lines over unchanged, the commit that carries them credits them.
-Pass the contributor's PR commits as the range, fetched as a ref and never checked out
-(`git fetch origin +pull/<n>/head:refs/contrib/<n>`, then `origin/<base>..refs/contrib/<n>`;
-the `+` lets a re-fetch follow a force-push): the default range holds only the rewrite's
-own commits and finds no co-author. A fork's commits can name any author, so list the
-range first and `--exclude <email>` every author whose lines the commit does not carry
-before adding `--message`.
+Every outside PR — including documentation-only and typo PRs — is treated as untrusted text
+reference and rebuilt independently from `origin/main` rather than fetched, checked out, or
+merged directly ([CONTRIBUTING.md](../CONTRIBUTING.md#how-a-contributors-pr-lands)); any
+exception requires explicit review and approval from an authorized human maintainer. Clean-room
+rebuilds credit contributors by `@handle` in the PR body and changelog without fetching
+external fork branches. When porting or squashing trusted internal commits that carry another
+author's lines over unchanged, `gstack-coauthor-trailers` extracts their `Co-authored-by:`
+trailers from that internal commit range (list the range first and `--exclude <email>` any
+author whose lines the commit does not carry before adding `--message`).
 `gstack-coauthor-trailers [<range> | --base <ref>] [--message <file>]
 [--exclude <email>]...` lists every distinct author of the range's commits
 (default `origin/<base>..HEAD`) other than the checkout's own committer

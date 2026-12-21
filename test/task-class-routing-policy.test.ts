@@ -92,10 +92,8 @@ describe('task-class model routing defaults — 5 control cases', () => {
 
     for (const rel of [
       'docs/model-policy.md',
-      'capy/skill/gstack/factory.md',
       'capy/skill/gstack/captain.md',
       'capy/skill/gstack/lane-card.md',
-      'capy/skill/gstack/SKILL.md',
       'crew/docs/captain.md',
     ]) {
       const text = readDoc(rel);
@@ -115,12 +113,19 @@ describe('task-class model routing defaults — 5 control cases', () => {
     }
     for (const rel of [
       'docs/model-policy.md',
-      'capy/skill/gstack/factory.md',
       'capy/skill/gstack/captain.md',
       'capy/skill/gstack/lane-card.md',
       'crew/docs/captain.md',
     ]) {
       expect(readDoc(rel), rel).toMatch(/routine Capy/i);
+    }
+    // factory.md and SKILL.md delegate model routing to docs/model-policy.md via gstack-models resolve
+    // rather than duplicating model IDs inline.
+    for (const rel of ['capy/skill/gstack/factory.md', 'capy/skill/gstack/SKILL.md']) {
+      const delegated = readDoc(rel);
+      expect(delegated, rel).toContain('gstack-models resolve --role agent');
+      expect(delegated, rel).toContain('docs/model-policy.md');
+      expect(delegated, rel).not.toMatch(/google\/gemini-4-neon|anthropic\/claude-opus-5-5|anthropic\/claude-fable-5-2|gemini-4-carbon|GPT-6\.3 Astra/);
     }
   });
 
@@ -248,14 +253,18 @@ describe('task-class model routing defaults — 5 control cases', () => {
       parallel_slice_reasoning: 'xhigh',
       review_model_id: 'openai/gpt-6.3-astra',
       review_cross_family: true,
-      max_hops: 2,
+      cap_usd: null,
+      audit_budget_usd: null,
+      max_hops: null,
     });
-    expect(esc.cap_usd).toBeGreaterThanOrEqual(25);
-    expect(esc.cap_usd).toBeLessThanOrEqual(100);
+    const escCapped = classifyEscalation(
+      { tags: ['hard'], capUsd: 75, providers: ['anthropic', 'openai', 'google'] },
+      { env },
+    );
+    expect(escCapped.cap_usd).toBe(75);
 
     for (const rel of [
       'docs/model-policy.md',
-      'capy/skill/gstack/factory.md',
       'capy/skill/gstack/captain.md',
       'capy/skill/gstack/lane-card.md',
       'crew/docs/captain.md',

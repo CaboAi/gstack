@@ -63,6 +63,7 @@ export const KNOWN_WINDOWS_INCOMPATIBLE: Array<{ file: string; reason: string }>
   { file: 'test/credential-rejection.test.ts', reason: 'replays run 39696775546 through the --report and --rerun-plan CLI of the paid lane, which runs only on Linux CI; on windows-latest that CLI exits 1 with EINVAL in open() (windows-free-shard run 39982914852)' },
   // Field list 2, W11: the review-voice install is a POSIX launcher contract, exercised end to end on Linux and macOS.
   // GST-840: the Codex host runtime links each installed skill into the checkout, as ./setup --host codex does on POSIX.
+  { file: 'test/review-policy-4surface-parity.test.ts', reason: 'exercises POSIX fs.symlinkSync findings_file rejection and /etc/hosts outside-containment checks across 4 CLI surfaces; covered end to end on Linux and macOS' },
   { file: 'test/codex-host-safety-arm.test.ts', reason: 'builds a symlinked ~/.codex/skills install (a linked skill folder and a linked folder inside a real one), which needs Developer Mode that windows-latest runners lack; ./setup --host codex copies instead of linking on Windows, so the removed-arm strip it tests only matters on POSIX (windows-free-shard 3, run 41336347706)' },
   { file: 'test/capy-review-voice.test.ts', reason: 'copies the checkout with tar -C into the temp root (GNU tar reads a D: path as a remote host) and launches the bash --for review-voice installer with a colon-joined GSTACK_LAUNCH PATH' },
   // C-pregate. Since fix wave PR 5 (item 10b) test/helpers/pregate-fixture.ts and restamp-fixture.ts
@@ -433,8 +434,16 @@ export const KNOWN_WINDOWS_INCOMPATIBLE: Array<{ file: string; reason: string }>
     reason: 'drives bin/gstack-ship-release, gstack-docs-candidate and gstack-wtree (shebangs) through test/helpers/ship-bin-fixture.ts like test/ship-release.test.ts; windows-latest fails every bin case at the first spawn (windows-free-shard 6, run 41193336209)',
   },
   {
+    file: 'test/ship-round-cap-guidance.test.ts',
+    reason: 'drives bin/gstack-ship-release, gstack-review-plan, gstack-review-dispatch, gstack-review-log and gstack-approvals (POSIX shebangs) directly like test/ship-rereview-triggers.test.ts and test/branch-review-rounds.test.ts; windows-latest fails at the first POSIX bin spawn',
+  },
+  {
     file: 'test/ship-finish-stack-parent.test.ts',
     reason: 'drives bin/gstack-ship-release, gstack-docs-candidate and gstack-wtree (shebangs) through test/helpers/ship-bin-fixture.ts like test/ship-rereview-triggers.test.ts; windows-latest fails every case at the first bin spawn (windows-scoped-shard, run 41950236362)',
+  },
+  {
+    file: 'test/ship-finish-review-excluded.test.ts',
+    reason: 'drives bin/gstack-ship-release, gstack-ship-receipt, gstack-docs-candidate and gstack-wtree (shebangs) with #!/bin/sh gh stubs through test/helpers/ship-bin-fixture.ts like test/ship-finish-stack-parent.test.ts; windows-latest fails on the gh stub in gstack-ship-receipt write (windows-scoped-shard, run 50529450817)',
   },
   {
     file: 'test/ship-finish-ruled-notes.test.ts',
@@ -553,6 +562,14 @@ export const KNOWN_WINDOWS_INCOMPATIBLE: Array<{ file: string; reason: string }>
     reason: 'drives bin/gstack-review-log, gstack-review-dispatch, gstack-review-scope, gstack-ship-release and gstack-ship-receipt (shebangs) through test/helpers/restamp-fixture.ts and skips on win32',
   },
   {
+    file: 'test/review-exact-head-clearing.test.ts',
+    reason: 'drives bin/gstack-review-log, gstack-review-dispatch, gstack-review-scope, and gstack-ship-receipt (shebangs) through test/helpers/review-exact-head-fixture.ts and skips on win32; pure library checks run cross-platform in test/review-exact-head-clearing-unit.test.ts',
+  },
+  {
+    file: 'test/review-exact-head-clearing-controls.test.ts',
+    reason: 'split from test/review-exact-head-clearing.test.ts: drives bin/gstack-review-log, gstack-review-dispatch, and gstack-review-scope (shebangs) through test/helpers/review-exact-head-fixture.ts and skips on win32',
+  },
+  {
     file: 'test/review-pass-write-tool.test.ts',
     reason: 'runs bin/gstack-review-dispatch (a shebang) and bash git fixtures through test/helpers/review-pass-harness.ts, like the other review-pass files',
   },
@@ -575,6 +592,14 @@ export const KNOWN_WINDOWS_INCOMPATIBLE: Array<{ file: string; reason: string }>
   {
     file: 'test/review-convergence-live.test.ts',
     reason: 'runs bin/gstack-review-dispatch, gstack-review-plan, and gstack-config (shebangs) with POSIX gh shims, symlinks, and chmod 0000 checks under describe.skipIf(win32), like the other branch-review CLI regression files',
+  },
+  {
+    file: 'test/review-cross-branch-continuity.test.ts',
+    reason: 'runs bin/gstack-review-continuity, gstack-review-dispatch, gstack-review-plan, and gstack-review-log (shebangs) with POSIX symlinks under describe.skipIf(win32), like the other branch-review CLI regression files',
+  },
+  {
+    file: 'test/ship-hold-integrity-and-stale-refusals.test.ts',
+    reason: 'runs bin/gstack-approvals, gstack-ship-receipt, gstack-review-plan, gstack-review-dispatch, and gstack-review-log (shebangs) with POSIX gh shims, symlinks, and chmod 0000 checks under describe.skipIf(win32), like the other branch-review CLI regression files',
   },
   {
     file: 'browse/test/address-guard.test.ts',
