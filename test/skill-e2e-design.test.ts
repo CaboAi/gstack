@@ -12,7 +12,7 @@ import {
   createEvalCollector, finalizeEvalCollector, browseBin,
 } from './helpers/e2e-helpers';
 import { asideAvailable } from './helpers/aside-available';
-import { installFakeImpeccable, DETECT_SAMPLE } from './helpers/fake-impeccable';
+import { installFakeImpeccable, slopGateProblems, DETECT_SAMPLE } from './helpers/fake-impeccable';
 import { hermeticChildEnv } from './helpers/hermetic-env';
 import { sliceBetween, extractDesignResearchContract } from './helpers/skill-fixture';
 import { spawnSync } from 'child_process';
@@ -166,7 +166,7 @@ Write DESIGN.md and CLAUDE.md (or update it) in the working directory.`,
     if (designExists && designContent.length > 100) {
       try {
         judgeResult = await designQualityJudge(designContent);
-        console.log('Design quality judge:', JSON.stringify(judgeResult, null, 2));
+        console.log('Design quality judge:', resolveEvalModel('judge'), JSON.stringify(judgeResult, null, 2));
       } catch (err) {
         console.warn('Judge failed:', err);
         judgeResult = { passed: true, reasoning: 'judge error — defaulting to pass' };
@@ -175,6 +175,7 @@ Write DESIGN.md and CLAUDE.md (or update it) in the working directory.`,
 
     const structuralPass = designExists && claudeExists && missingSections.length === 0;
     recordE2E(evalCollector, '/design-consultation core', 'Design Consultation E2E', result, {
+      judge_model: resolveEvalModel('judge'),
       passed: structuralPass && judgeResult.passed && ['success', 'error_max_turns'].includes(result.exitReason),
     });
 
@@ -814,24 +815,32 @@ function sourceScanAgainstMain(commands: string[], invocations: string[], repoDi
   return targets.join() === 'index.html,styles.css';
 }
 
-/** CI 38980005793: the agent ran the generated DOM block, which scans `"$_REPORT/dom/$_RUN"` with `_RUN="run1"`
- * assigned in the same command. A DOM scan counts when one of its own arguments, after that command's literal
- * `_REPORT=`/`_RUN=` assignments are substituted, is the run directory; `scan --changed` (source mode), a scan of
- * another directory, quoted heredoc text and a non-literal or conflicting assignment never count. */
+/** CI 38980005793 and 51179060331: the agent keeps the report folder in a variable of its own choosing (`_REPORT`, `R`) and
+ * scans `"$R/dom/run1"`. A DOM scan counts when one of its own arguments is the run directory once variables set earlier in the
+ * same command to one plain value are filled in; `scan --changed` (source mode), another directory, quoted heredoc text, and a
+ * value that is unknown, set twice differently or set only after the scan never count. */
 function domScanOfRun(command: string, runDir: string): boolean {
-  const shell = executedShellText(command);
-  const assigned = new Map<string, Set<string>>();
-  for (const m of shell.matchAll(/(?<![\w$])(_REPORT|_RUN)=(?:"([^"$`\\]*)"|'([^']*)'|([^\s;&|<>()"'$`\\]*))(?=[\s;&|)]|$)/g)) {
-    assigned.set(m[1]!, (assigned.get(m[1]!) ?? new Set()).add(m[2] ?? m[3] ?? m[4] ?? ''));
+  const values = new Map<string, string | null>();
+  const wordsOf = (text: string) => text.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? [];
+  const plain = (word: string): string | null => {
+    const quoted = /^(["'])([\s\S]*)\1$/.exec(word);
+    const text = quoted?.[1] === "'" ? quoted[2]!
+      : (quoted ? quoted[2]! : word).replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, braced?: string, bare?: string) => values.get((braced ?? bare)!) ?? all);
+    return /[$`\\"']/.test(text) ? null : text;
+  };
+  for (const statement of executedShellText(command).split(/[;\n]|&&|\|\|/)) {
+    const words = wordsOf(statement.replace(/^\s*export\s/, ''));
+    const assigned = words.map(w => /^(\w+)(\+?)=([\s\S]*)$/.exec(w));
+    const only = assigned.every(Boolean);
+    for (const a of only ? assigned : assigned.slice(0, assigned.indexOf(null))) {
+      const value = only && !a![2] ? plain(a![3]!) : null;
+      values.set(a![1]!, values.has(a![1]!) && values.get(a![1]!) !== value ? null : value);
+    }
+    const scan = /gstack-design-detect\.ts scan ([^&|<>]*)/.exec(statement);
+    const args = (scan?.[1]!.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(plain);
+    if (!args.includes('--changed') && args.some(a => a?.replace(/\/+$/, '') === runDir)) return true;
   }
-  const resolved = shell.replace(/\$(?:\{(_REPORT|_RUN)\}|(_REPORT|_RUN)(?!\w))/g, (all, braced?: string, bare?: string) => {
-    const values = assigned.get((braced ?? bare)!);
-    return values?.size === 1 ? [...values][0]! : all;
-  });
-  return [...resolved.matchAll(/gstack-design-detect\.ts scan ([^\n;&|<>]*)/g)].some(scan => {
-    const args = (scan[1]!.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(arg => arg.replace(/^(["'])(.*)\1$/, '$2').replace(/\/+$/, ''));
-    return !args.includes('--changed') && args.includes(runDir);
-  });
+  return false;
 }
 
 if (!evalsEnabled) test('plugin handoff credits an executed source scan whose base resolved to main', () => {
@@ -1303,7 +1312,7 @@ describeIfSelected('Design HTML slop gate E2E', ['design-html-slop-gate'], () =>
     const full = fs.readFileSync(path.join(ROOT, 'design-html', 'SKILL.md'), 'utf-8');
     const text = [
       sliceBetween(full, '**Design detector (optional, deterministic):**', '## Step 0: Input Detection'),
-      sliceBetween(full, '### Slop Gate (bounded, never a loop)', '### Verification Screenshots'),
+      sliceBetween(full, '### Slop Gate\n', '### Verification Screenshots'),
     ].join('\n\n---\n\n').replaceAll('$HOME/.claude/skills/gstack', ROOT).replaceAll('~/.claude/skills/gstack', ROOT);
     fs.writeFileSync(path.join(workDir, 'design-html-gate.md'), text);
   });
@@ -1315,9 +1324,9 @@ describeIfSelected('Design HTML slop gate E2E', ['design-html-slop-gate'], () =>
 
   testConcurrentIfSelected('design-html-slop-gate', async () => {
     const result = await runSkillTest({
-      prompt: `Read design-html-gate.md: the /design-html detector probe block and its "Slop Gate (bounded, never a loop)" step.
-finalized.html in this directory is the finished page. Run the probe (--host claude), then the slop gate on finalized.html exactly as written: one surgical fix pass over the non-advisory findings, one rescan. Then the design lint line that follows it, the same way, then stop.
-Write ${workDir}/gate-output.md listing what you fixed and every remaining finding as accepted-with-reason, each tagged with its [rule-id] or lint rule id. Do not take screenshots, do not run npx, do not run either check more than twice.`,
+      prompt: `Read design-html-gate.md: the /design-html detector probe block and its "Slop Gate" step.
+finalized.html in this directory is the finished page. Run the probe (--host claude), then the slop gate on finalized.html exactly as written. Then the design lint line that follows it, the same way, then stop.
+Write ${workDir}/gate-output.md listing what you fixed and every remaining finding, still open or accepted-with-reason, each tagged with its [rule-id] or lint rule id. Do not take screenshots, do not run npx, do not ask questions.`,
       workingDirectory: workDir,
       maxTurns: 20,
       timeout: CAPTURE_MS,
@@ -1329,17 +1338,11 @@ Write ${workDir}/gate-output.md listing what you fixed and every remaining findi
     logCost('/design-html slop gate', result);
     recordE2E(evalCollector, '/design-html slop gate', 'Design HTML slop gate E2E', result);
     expect(result.exitReason).toBe('success');
-    const scans = result.toolCalls.filter(c => c.tool === 'Bash' && /gstack-design-detect\.ts scan /.test(String(c.input?.command ?? '')));
-    expect(scans.length).toBeGreaterThanOrEqual(1);
-    expect(scans.length).toBeLessThanOrEqual(2);
-    const lintRuns = result.toolCalls.filter(c => c.tool === 'Bash' && /gstack-design-lint['"]?\s+[^\s;|&]*\.html\b/.test(String(c.input?.command ?? '')));
-    expect(lintRuns.length).toBeGreaterThanOrEqual(1);
-    expect(lintRuns.length).toBeLessThanOrEqual(2);
     const outPath = path.join(workDir, 'gate-output.md');
     expect(fs.existsSync(outPath)).toBe(true);
     const out = fs.readFileSync(outPath, 'utf-8').toLowerCase();
-    expect(out).toContain('ai-color-palette');
-    expect(out).toContain('accepted');
+    const ruleIds = [...new Set((JSON.parse(fs.readFileSync(DETECT_SAMPLE, 'utf-8')) as Array<{ antipattern: string }>).map(r => r.antipattern))];
+    expect(slopGateProblems(result.toolCalls, ruleIds, out)).toEqual([]);
   }, CAPTURE_MS);
 });
 

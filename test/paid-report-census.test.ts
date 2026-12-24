@@ -51,11 +51,11 @@ describe('census attribution from the 2026-10-03 artifacts', () => {
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain('  rule 7/7 · behavior 0/0 · judge 0/0 · quarantined 0 (0 failing the lane)');
     expect(r.out).toContain('  SKIPPED 0 · INFRA 0 · INCOMPLETE 0 · unattributed 0 · ACTION REQUIRED 0');
-    expect(r.out).toContain(`deselected testcases, zero credit (20):`);
+    expect(r.out).toContain(`deselected testcases, zero credit (19):`);
     expect(r.out).toContain(`    13  ${DESELECTION_REASONS.sibling}`);
-    expect(r.out).toContain('     3  gate-tier case (this lane runs periodic)');
+    expect(r.out).toContain('     2  gate-tier case (this lane runs periodic)');
     expect(r.out).toContain(`     4  ${DESELECTION_REASONS.hook}`);
-    expect(r.out).toContain('  ⚠ test/skill-e2e-test-value.test.ts (3 skipped — 3 gate-tier case (this lane runs periodic))');
+    expect(r.out).toContain('  ⚠ test/skill-e2e-test-value.test.ts (2 skipped — 2 gate-tier case (this lane runs periodic))');
     expect(r.out).not.toContain('UNATTRIBUTED');
     expect(r.history.map(record => `${record.case}:${record.outcome}`).sort()).toEqual([
       'benchmark-providers-live:passed', 'carve-section-loading-review:passed', 'codex-recommendation-substance:passed',
@@ -246,6 +246,19 @@ describe('red lines carry their values, evidence and a one-case command (plan 0.
     expect(trialRecordProblemsV1(record)).toEqual([]);
   });
 
+  test('a recorded judge score names its judge on the red line and in history; an old record says unrecorded', () => {
+    const unnamed = report('periodic', addJudgeRed);
+    expect(unnamed.out).toContain('[judge unrecorded]');
+    const named = report('periodic', dir => {
+      addJudgeRed(dir);
+      const file = path.join(dir, 'paid-slice-1-a1', 'shards', 'llm-judge-recommendation', '1.91.19-x-llm-judge-2026-10-04-1129.json');
+      const run = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ ...run, tests: run.tests.map((t: object) => ({ ...t, model: 'reader-1', judge_model: 'judge-1' })) }));
+    });
+    expect(named.out.split('\n').find(l => l.includes(`✗ ${JUDGE_CASE}`))).toContain('[judge judge-1]');
+    expect(named.history.find(x => x.case === JUDGE_CASE)).toMatchObject({ model: 'reader-1', judge_model: 'judge-1' });
+  });
+
   test('a behavior panel line names the failed trial\'s cause, values, slice artifact and an n-trial one-case command', () => {
     const verdict = panelVerdict({ case: 'plan-review-prosons-neutral-neg', kind: 'behavior', panel: { n: 3, k: 2 }, quarantined: false, trials: [
       { trial: 1, outcome: 'failed', failure_class: 'assertion', exit_reason: 'success', error: 'expect(received).not.toMatch(expected)',
@@ -290,7 +303,7 @@ describe('attributeJUnitCase', () => {
   const file = 'test/skill-e2e-review.test.ts';
 
   test('isolated and unselected in-lane cases are deselected; a selected skip is a case', () => {
-    expect(attributeJUnitCase(tc('review-design-lite', 'skipped'), { key: file, tier: 'periodic', excludeCases: ['review-design-lite'] }))
+    expect(attributeJUnitCase(tc('review-sql-injection', 'skipped'), { key: file, tier: 'gate', excludeCases: ['review-sql-injection'] }))
       .toEqual({ kind: 'deselected', reason: DESELECTION_REASONS.isolated });
     expect(attributeJUnitCase(tc('review-sql-injection', 'skipped'), { key: file, tier: 'gate', selection: { e2e: ['review-enum-completeness'], judges: null } }))
       .toEqual({ kind: 'deselected', reason: DESELECTION_REASONS.selection });
@@ -309,7 +322,7 @@ describe('attributeJUnitCase', () => {
   });
 
   test('a SKIPPED panel line names its reason and never calls a skipped trial an assertion', () => {
-    const verdict = panelVerdict({ case: 'review-design-lite', kind: 'behavior', panel: { n: 3, k: 2 },
+    const verdict = panelVerdict({ case: 'office-hours-phase4-fork', kind: 'behavior', panel: { n: 3, k: 2 },
       trials: [1, 2, 3].map(trial => ({ trial, outcome: 'skipped' as const })), quarantined: false });
     const line = formatPanelLine({ ...verdict, file: 'test/skill-e2e-review.test.ts', slices: {} }, 'periodic');
     expect(line).toContain('t1: skipped; t2: skipped; t3: skipped  [every trial skipped (no verdict credit)]');
