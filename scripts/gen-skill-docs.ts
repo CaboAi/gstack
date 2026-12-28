@@ -16,7 +16,6 @@ import { generateLlmsTxt } from './gen-llms-txt';
 import { generateAgentsDigest, DIGEST_RELPATH, DIGEST_BYTE_BUDGET } from './gen-agents-digest';
 import { DOCTOR_COMPONENTS_RELPATH } from './gen-doctor-components';
 import { renderDoctorComponentsSh } from '../lib/doctor-components';
-import { DOM_DUMP_SCRIPT, DOM_DUMP_FILE } from '../lib/dom-dump-script';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Host, TemplateContext } from './resolvers/types';
@@ -713,14 +712,8 @@ function rewriteGeminiRuntimeRoot(content: string): string {
  */
 function rewriteGeminiReviewShellCommands(content: string): string {
   return rewriteGeminiRuntimeRoot(content)
-    .replace(
-      '`[ "${GSTACK_OFFLINE:-0}" = 0 ] && git remote get-url origin >/dev/null 2>&1 && git fetch -q origin <base> && echo "BASE_REFRESH: fresh" || echo "BASE_REFRESH: stale $(git rev-parse --short origin/<base> 2>/dev/null || git rev-parse --short <base>)"` (offline: `GSTACK_OFFLINE=1`); `DIFF_BASE=$(git merge-base origin/<base> HEAD 2>/dev/null || git merge-base <base> HEAD) && git diff "$DIFF_BASE" --stat`',
-      '`~/.gemini/skills/gstack/bin/gstack-review-precision base-refresh <base>` (offline: `GSTACK_OFFLINE=1`) — prints `BASE_REFRESH:`, `DIFF_BASE:`, and `git diff --stat`',
-    )
-    .replaceAll(', then `gstack-gate-diff "$DIFF_BASE"`', ', then in the next shell call `gstack-gate-diff <DIFF_BASE>` with the `DIFF_BASE` item 1 printed')
-    .replaceAll('gstack-gate-diff "$DIFF_BASE"', 'gstack-gate-diff <DIFF_BASE>')
-    .replaceAll('Read `git diff "$DIFF_BASE"`', 'Read `git diff <DIFF_BASE>`')
-    .replaceAll('gstack-review-precision gate --repo . [--read-only] --format text --diff-base "$DIFF_BASE"', 'gstack-review-precision gate --repo . [--read-only] --format text --base <base>');
+    .replace('`gstack-review-precision base-refresh <base>`', '`~/.gemini/skills/gstack/bin/gstack-review-precision base-refresh <base>`')
+    .replaceAll('gstack-review-precision gate --repo . [--read-only] --format text --diff-base <DIFF_BASE>', 'gstack-review-precision gate --repo . [--read-only] --format text --base <base>');
 }
 
 function escapeRegExp(value: string): string {
@@ -989,6 +982,31 @@ function processExternalHost(
 }
 
 /** sections/preamble.md: the shared preamble with the same host rewrites as a section file. */
+/** Moves a stale render to the backup folder and returns where: host links lead into it, so it may hold the only copy of a user's edits or files. */
+export function backUpRender(dir: string, host: Host): string {
+  const root = path.join(resolveStateRoot(), 'backups', 'skills');
+  mkdirpSync(root);
+  const stamp = new Date().toISOString().replace(/[-:]|\..*/g, '');
+  const to = path.join(fs.mkdtempSync(path.join(root, `${stamp}.`)), `${host}_render`, path.basename(dir));
+  mkdirpSync(path.dirname(to));
+  try {
+    fs.renameSync(dir, to);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    // Another disk: rename first, so nothing more is saved there through a host link while the copy runs.
+    const aside = path.join(path.dirname(dir), `.${path.basename(dir)}.${process.pid}`);
+    fs.renameSync(dir, aside);
+    try {
+      fs.cpSync(aside, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+    } catch (copyError) {
+      fs.renameSync(aside, dir);
+      throw copyError;
+    }
+    fs.rmSync(aside, { recursive: true, force: true });
+  }
+  return to;
+}
+
 function renderSharedPreamble(ctx: TemplateContext, hostConfig: HostConfig, options: RenderOptions): string {
   let content = generateSharedPreambleFile(ctx);
   const preambleRefLinkRoot = (!options.operationalLearnings || !options.planMode) ? options.explicitLinkRoot : null;
@@ -1106,15 +1124,6 @@ export function renderAutoplanDriver(options: RenderOptions): string {
   const tmpl = fs.readFileSync(tmplPath, 'utf-8');
   const ctx = buildContext(tmpl, tmplPath, 'claude', options, 'autoplan');
   return GENERATED_HEADER.replace('{{SOURCE}}', `${AUTOPLAN_DRIVER_RELPATH}.tmpl`) + resolvePlaceholders(tmpl, ctx, getHostConfig('claude'), `${AUTOPLAN_DRIVER_RELPATH}.tmpl`, options);
-}
-
-/** ship/DRIVER.md (GSTA-167 PR 5): the compact /ship entry for a parent agent, rendered the same way. */
-export const SHIP_DRIVER_RELPATH = 'ship/DRIVER.md';
-export function renderShipDriver(options: RenderOptions): string {
-  const tmplPath = path.join(ROOT, `${SHIP_DRIVER_RELPATH}.tmpl`);
-  const tmpl = fs.readFileSync(tmplPath, 'utf-8');
-  const ctx = buildContext(tmpl, tmplPath, 'claude', options, 'ship');
-  return GENERATED_HEADER.replace('{{SOURCE}}', `${SHIP_DRIVER_RELPATH}.tmpl`) + resolvePlaceholders(tmpl, ctx, getHostConfig('claude'), `${SHIP_DRIVER_RELPATH}.tmpl`, options);
 }
 
 /**
@@ -1286,16 +1295,6 @@ export async function runGeneration(settings: GenerationOptions = {}): Promise<G
         emit(result.outputPath, result.content, 'skill', host);
         if (result.metadata) emit(result.metadata.outputPath, result.metadata.content, 'metadata', host);
         if (result.preamble) emit(result.preamble.outputPath, result.preamble.content, 'preamble', host);
-        if (skillDir === 'qa') {
-          const report = fs.readFileSync(path.join(ROOT, 'qa', 'templates', 'functional-report-template.md'), 'utf-8');
-          emit(path.join(path.dirname(result.outputPath), 'templates', 'functional-report-template.md'),
-            (host === 'claude' ? '' : GENERATED_HEADER.replace('{{SOURCE}}', 'qa/templates/functional-report-template.md')) + report, 'asset', host);
-          if (host !== 'claude') {
-            const values = fs.readFileSync(path.join(ROOT, 'qa', 'references', 'worst-case-values.md'), 'utf-8');
-            emit(path.join(path.dirname(result.outputPath), 'references', 'worst-case-values.md'),
-              GENERATED_HEADER.replace('{{SOURCE}}', 'qa/references/worst-case-values.md') + values, 'asset', host);
-          }
-        }
         const assetsDir = path.join(ROOT, skillDir, 'assets');
         if (host !== 'claude' && fs.existsSync(assetsDir)) {
           for (const name of fs.readdirSync(assetsDir).sort()) {
@@ -1323,16 +1322,9 @@ export async function runGeneration(settings: GenerationOptions = {}): Promise<G
 
       // Claude owns these catalog-derived runtime assets. Use the same host
       // inclusion rule and compare-or-write path as every other artifact.
-      if (host === 'claude' && includesSkill(hostConfig, 'review')) {
-        emit(path.join(options.outputRoot, DOM_DUMP_FILE), DOM_DUMP_SCRIPT + '\n', 'asset', host);
-      }
       if (host === 'claude' && includesSkill(hostConfig, 'autoplan') && templates.some(t => t.tmpl === 'autoplan/SKILL.md.tmpl')) {
         emit(path.join(options.outputRoot, AUTOPLAN_DRIVER_RELPATH), renderAutoplanDriver(options), 'asset', host);
       }
-      if (host === 'claude' && includesSkill(hostConfig, 'ship') && templates.some(t => t.tmpl === 'ship/SKILL.md.tmpl')) {
-        emit(path.join(options.outputRoot, SHIP_DRIVER_RELPATH), renderShipDriver(options), 'asset', host);
-      }
-
       if (host === 'claude' || renderedNames.has('gstack')) {
         const refCtx: TemplateContext = {
           skillName: 'gstack-shared-preamble',
@@ -1402,8 +1394,13 @@ export async function runGeneration(settings: GenerationOptions = {}): Promise<G
             log(`  kept ${host} skills/${entry.name}: not a gstack render (no generated banner)`);
             continue;
           }
-          fs.rmSync(path.join(skillsRoot, entry.name), { recursive: true, force: true });
-          log(`  pruned stale ${host} render: ${entry.name}`);
+          try {
+            const to = backUpRender(path.join(skillsRoot, entry.name), host);
+            log(`  pruned stale ${host} render: ${entry.name} (moved to ${to})`);
+          } catch (error) {
+            log(`  kept stale ${host} render ${entry.name}: could not move it to the backup folder (${(error as Error).message})`);
+            continue;
+          }
           if (entry.name === 'gstack-claude') {
             log('  /claude is now /claude-code. Run ./setup to migrate installed skill links; generation only updates render files.');
           }

@@ -384,7 +384,7 @@ pass is 8+; unresolved findings still prevent a clean review log.
   +====================================================================+
 ```
 
-After Read-back, if all passes 8+: "Plan is design-complete. Run /design-review after implementation for visual QA."
+After Read-back, if all passes 8+: "Plan is design-complete. After implementation, open each page at desktop and phone width and fix what looks wrong."
 If any below 8: note what's unresolved and why (user chose to defer).
 
 ### Unresolved Decisions
@@ -659,7 +659,7 @@ finish without starting another skill:
 - **A)** Run /plan-eng-review next (required gate)
 - **B)** Run /plan-ceo-review (only if fundamental product gaps found)
 - **C)** Run /design-shotgun — explore visual design variants for issues found
-- **D)** Run /design-html — generate Pretext-native HTML from approved mockups
+- **D)** Run /design-html — build the page from approved mockups
 - **E)** Skip — I'll handle next steps manually
 
 ## Formatting Rules

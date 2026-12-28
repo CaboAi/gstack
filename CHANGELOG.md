@@ -1,5 +1,211 @@
 # Changelog
 
+## [1.116.0.0] - 2026-12-27
+
+On macOS and Windows, `browse` now says that the system's proxy settings can still apply when it can't use your `HTTPS_PROXY`; before, it said it connects directly, so private traffic could go through a proxy you thought was off. For a direct connection, set `BROWSE_PROXY_URL=direct`. Thanks to @notsoravii for the fix (#5885, #3454).
+
+When a change touches more than 300 test files, `/build-check` now tells the agent to run the jobs your CI runs on a pull request, instead of leaving every test to `/gstack-ship`. Before, it ran only the typecheck and the build on such a change, so a test that checks the whole repository, such as a list or a count, could still fail in CI.
+
+**The daily limit no longer sets money aside for gstack's own hourly money check.** When that check had been silent for more than three hours, `/captain`'s start program took it for an unfinished worker, reserved a whole worker's cost for it and could refuse a new worker too early. The check also went silent too easily: when its machine had just woken and was still loading the Drive, it gave up for another hour. Now it waits up to two minutes and tries again.
+
+On a Mac, `gstack-doctor` now says when the screen is locked or asleep, with how to fix it, because an agent can't click anything there until it is unlocked and awake.
+
+**The offline diagram page is built with es-toolkit 1.54.0**, so people who scan gstack no longer see 1.52.0 flagged. This is housekeeping, not a security fix: mermaid's core uses only `clone`, `memoize` and `merge` from the package, not the function the advisory is about, and a flowchart rendered before and after gives the same SVG and PNG. Contributed by @sonukapoor (#5875).
+
+**The push check now reads a changed file whole, at every commit you push.** Some keys are only recognized by a line near
+them: an AWS secret by its name, a private key by its first line. They now stop the push when the two lines come from
+different commits. A key on an old line nobody touched doesn't stop anyone.
+
+A password inside one-line JSON, such as a nested `"password"` field, is caught like the same field on its own
+line, and so is an AWS secret that starts or ends with `/` or `+`.
+
+**A change that took many rounds of review lands again.** The question gstack asks before a merge took twice as long with
+every round two readers had finished, and after eight rounds the landing hung. It now takes seconds, however many rounds
+there were.
+
+**When gstack puts something live, it looks at the live site again ten minutes later, and only then tells you how it stands.** Some releases break only after a few minutes, when the agent has already said that it's live. `/land-and-deploy` always does it now, and `/gstack-ship` does when its merge puts something live. A pull request, or a merge that deploys nothing, doesn't wait. If you ran `/canary` on the release, that counts as the second look. If you don't want the wait, say so.
+
+Updating gstack no longer stops on Apple Silicon Macs where Homebrew's GNU tools come first in the `PATH`; the update also deletes the 85 MB backups that each stopped try left behind. Thanks to @ikraamg, who found the cause (#5842).
+
+**`/gstack-ship` is now one short page that takes a branch to a pull request in six steps.** Get ready, test, ask whether a revert undoes it, push, write the pull request, finish. It used to be about twenty steps in more than a dozen files, with its own reviewers, a budget, a phase record and a receipt for each step. Routine work now gets no reviewer and no question. A change whose harm stays after a revert (deleted data, exposed secrets, something sent out or paid) still gets a second look by two readers before it's marked ready.
+
+- **Still refused:** a ready pull request while a test of yours fails, a push when the tests can't run, a key anywhere in the new commits (one that a later commit deleted too), a force-push, a serious problem hidden in a ready pull request, and a merge you didn't ask for. In a public repository a security hole is told to you, never written into the pull request.
+- **One command pushes.** `gstack-ship-release push` scans every commit the remote doesn't have, pushes exactly the commit you tested, and installs the key-scan hook if you agreed to it in `./setup`.
+- **Gone:** the commands `gstack-ship-preflight`, `gstack-ship-budget`, `gstack-ship-phase`, `gstack-ship-run`, `gstack-ship-parts`, `gstack-docs-candidate`, `gstack-greptile-early`, `gstack-issue-links` and `gstack-specialist-stats`; the settings `review_effort_tiers` and `ship_greptile_early`; the test, coverage, docs-audit, plan-check and review stages inside `/gstack-ship`; and the paid tests that only checked those stages. Run `/review`, `/document-release` or `/test-audit` yourself when you want one of them.
+- **Unchanged:** the version and changelog step, `.gstack/ship-policy.json`, App Store and TestFlight releases, and the hand-over to `/land-and-deploy`. An unfinished `/gstack-ship` run from an older version doesn't block the upgrade.
+
+When you send something from the side panel's Inspector to Claude, the panel now shows you the page's text first, and it goes only if you press Send. Characters you couldn't see are written out, the text reaches Claude marked as coming from a web page, and it waits in the prompt until you press Enter. The Cleanup button no longer asks before it sends gstack's own fixed text. This replaces the check that rated page text before sending it, together with its `GSTACK_SECURITY_OFF` switch; what stands between a web page and your machine is now described in `ARCHITECTURE.md`.
+
+**A clean push no longer stops at random when you have your own pre-push hook.** If you turned on gstack's push check and
+your own hook finished without reading the list of branches, git could refuse the push with exit code 141. Now only your
+hook's own answer counts. You don't have to reinstall anything: the next push that goes through replaces the old hook,
+keeps it as `pre-push.earlier`, and leaves it alone if you edited it.
+
+- The push check also refuses a password in a commit message when it is written like `DB_PASSWORD=...` anywhere on a line,
+  or stands alone after a password's or secret's name, also when it is made only of letters. A word inside a sentence
+  still only warns.
+
+- **The README now starts with what gstack does and how to install it.** It is less than half as long. It shows one real `/review` run, with [the change and the full answer](docs/example-review.md), and says what we know about the current version. Results for older versions moved out; the README links to them in gstack-evals.
+
+**The README's Claude Code and Codex commands now install the tested release.** They used to install whatever was on `main` that minute, with changes no release had, while setup showed the last release's version. The new commands clone the `stable` branch and tell setup to follow it, so `/gstack-upgrade` moves you from release to release. If you already have gstack, nothing changes: the commit you run stays until the next release passes it.
+
+**The README now has the test of the cheaper `/review` that comes with this release.** On 19 pull requests it found 35 serious problems that running code could prove, for $1.33 each time. The same model simply asked for a review found 25 for $0.46, and four such reviews together 44 for $1.84. Against those four the result is unclear.
+
+- `/open-gstack-browser` and the docs now describe the side panel as it is: Claude Code in a terminal, not a chat.
+
+**`/review` no longer starts over after each fix.** It used to read the whole diff again, with both extra readers, every
+time it changed something. Now it proves each fix with a test or a run that failed before and passes now, and reads its
+own patch once. A second model looks at the patch only if the fix touched the part that can do lasting harm.
+
+- The two extra readers start only when the agent can name what a revert wouldn't undo, or when you ask for them. Being
+  unsure isn't enough.
+- `/review` still has no limit on rounds, time or money.
+
+**Two small faults in `/review` are gone.** The page no longer tells the agent to run a check that always failed because
+it needs a file the agent can't name. And when the agent writes down which callers it read instead of just "true", the
+finding is now accepted with that text; before, it was thrown out and had to be sent again.
+
+Right before `/gstack-ship` merges, it reads the new comments on the pull request. If someone asks to wait, it doesn't merge and tells you who and why; if someone reports a real problem, it fixes it and tests again.
+
+**What gstack writes into your project's `CLAUDE.md` and `AGENTS.md` is now one line instead of up to 50, so every session starts with less to read.** `/sync-gbrain` adds one line about code search, `/setup-gbrain` adds nothing, and the team note (`gstack-team-init`), the design note and the Capy and OpenClaw blocks are short. When you upgrade, the project you upgrade in has the old long sections shortened or removed. In your other projects gstack mentions them once a skill runs there, and `gstack-instructions refresh` shortens them. It only replaces text that is exactly what gstack wrote: a section you changed stays, and so does every other line. `/captain` now tells workers to use the repository's page on how to run the real product, or to write one, and to give upkeep work a number to reach and an end.
+
+An install cloned from the `stable` branch alone (`git clone --branch stable` with `--single-branch` or `--depth 1`) now upgrades: with nothing configured it follows `stable`, where before it looked for `main`, which such a clone doesn't have, and stopped. A first setup of any clone of `stable` records `stable` too. Nobody else changes branch, and `gstack-config set update_channel main` still wins. If you have such an install now, run `gstack-config set update_channel stable` once, then `/gstack-upgrade`.
+
+Includes a security fix. Please update.
+
+**When two of your computers changed the same gstack file, sync now stops and gives you one command to fix it (#3763).** Before, that computer could neither push nor pull, and after the first run nothing said why. Now each sync and `gstack-doctor` name the file, and print the command that syncs the version you choose, this computer's or the other one's; the version you don't choose stays in git. A decision log is never settled that way. Conflict markers left by an older sync, now also found in `.jsonl` files, are not pushed, and the message has the commands that repair the file. Reported with a full reproduction by @exGeni.
+
+`gstack-team-init --help` prints how to use it and changes nothing. Before, `gstack-team-init required --help` set up the repository you were in (`CLAUDE.md`, a hook and `.claude/settings.json`), and `gstack-team-init --help` ended in an error.
+
+Includes a security fix. Please update.
+
+**gstack now tells you when two agents are both giving orders to the same crew.** That's easy to miss: each one makes sense on its own, but the crew can't know which one to follow, and work gets done twice or thrown away. Once a day the hourly money check counts who sends your Captain orders. When two other Captains each sent 20 or more in 24 hours, you hear once who they are, with the advice to choose one. It stops no work, makes no model calls and doesn't name the same two twice. It reads English messages only. It's on by default with `/captain`.
+
+**The hourly check no longer sleeps through a worker that goes on by itself.** It used to stop looking for up to a week once no worker was running, and only a new worker woke it. A worker that went on after a message or a test result spent money unseen. Now it looks every hour until no thread has done anything for a day, then once a day.
+
+Includes a security fix. Please update.
+
+On Windows, updating gstack now finishes while an old gstack program is still open, such as a design board, and says which one to close; before, the update stopped halfway and the old programs stayed. Thanks to @alexanderhaire, who found the cause and how to fix it (#5732).
+
+### Changed
+- **`/design-html` is one short page of instructions now.** It was about 7,300 words and is now about 630. Most of the old text told the model how to write HTML it already knows how to write, and in an earlier test on Opus 5.6 it showed no benefit over Claude Code without gstack: it won 5 pages, lost 3 and tied 12, though gstack's browser was missing in most of its runs. What is left is the steps models skip. The model finds the approved mockup or plan and matches it, decides who the page is for before writing code, makes every control work, and looks at the result on a phone and a desktop screen. The short version hasn't been compared yet, so we don't claim better designs.
+- `/design-html` saves the page where you work, not in gstack's own folder, and builds with plain CSS. It no longer adds the Pretext text layout script (30 to 40 kB on every page), a live-reload server, text you can edit in the browser, or dark mode. It also stops running the design lint and the optional impeccable checker, and no other gstack skill runs that checker by itself any more. Both are still there to run yourself: `gstack-design-lint <page>` and `gstack-design-detect.ts scan <page>`. To change a page, say what you want in the chat.
+
+- Eight skills find the branch your change will merge into with one command, `gstack-base-branch`, not a page of steps. It works for GitHub, GitLab and company-hosted versions of both, and falls back to git when neither tool answers.
+- `/land-and-deploy` remembers a confirmed deploy setup with `gstack-deploy-fingerprint`. The calculation was written out in two places, and a change to one would have made it ask again for no reason. Setups you already confirmed still count.
+- `/review` refreshes the base branch with the command its Gemini version already used, so every host does it the same way.
+- `make-pdf`, `retro`, `eval-plan`, `design-shotgun`, `document-release`, `canary`, `spec` and the OpenClaw CEO review are shorter. The removed lines repeated rules stated earlier in the same skill, listed flags that `make-pdf` prints itself, or described features that don't exist yet.
+
+- **gstack takes about 450 MB less disk space.** Every install included speech recognition packages that only one optional setting of `gstack-voice-preview` uses. They are no longer installed, and `/gstack-upgrade` removes them from an existing install unless you downloaded a speech model. If you use `gstack-voice-preview --stt-adapter local_onnx`, it prints the one command that installs the package again, outside gstack's folder.
+
+- **New installs of gstack now count how it's used, without your name or an ID for you or your computer.** If you already have gstack, nothing changes: your setting stays as it was, and an update never switches it on. On a new install, setup shows what is sent and the command that turns it off, and the first counts go out a day later at the earliest. In a European time zone, on UTC or without a time zone, setup asks first, and no answer means no. When setup can't tell that this is your first gstack on your own computer (a container, a virtual machine, a cloud agent's machine, CI, leftovers of an earlier install), it switches nothing on. Turn it off with `gstack-config set telemetry off`, or set `DO_NOT_TRACK=1`; `gstack-telemetry-sync --show` prints what would be sent. [What is sent](docs/privacy.md).
+
+- **Usage counts send less.** Only the rows `gstack-telemetry-log` writes leave your machine; other lines in the same file, which the server never stored, now stay on it. So does a row whose label looks like a sentence rather than a short word.
+- **Uninstalling remembers a no to usage counts.** If you had turned them off or never answered, `gstack-uninstall` leaves one empty file, `~/.gstack-telemetry-off`, so a later reinstall keeps them off. Nobody's setting changes with this release.
+
+### Fixed
+- `/design-html` asks before it replaces a file it didn't make, a page from an earlier run included, and saves beside it when nobody can answer. Before, a second page on the same day could replace the first one, and adding the text layout script could replace a file named `t` in the current folder.
+- Screenshots of a long page are readable. `/design-html` now takes one full-width picture per screen; a single tall picture was shrunk until the text couldn't be read. Other tools can do the same with `gstack-render <file or address> --screens`.
+- With usage reporting turned on, runs in Codex are counted. Codex stopped the report before it was written when it was the last thing a skill did, so many of its runs, from any skill, were missing.
+
+- **New windows and pop-ups that a page opens now show up in `browse tabs` in headless mode.** A link that opens a new window, or a page that calls `window.open()`, used to look like a click that did nothing: the window opened, but gstack never listed it. Now you can switch to it with `tab <id>`, use it, and go back to the page that opened it, which stays the active tab. This also covers a pop-up that opens another window and closes itself right away, and windows opened after `handoff`. A pop-up that lands on a cloud metadata or link-local address is closed before it is listed; the browser has already sent that one request by then. Found and first fixed by @AbsurdCactus (#5848, #5855), with the self-closing case from @Barack-zero-to-one.
+
+- **`/plan-tune` no longer loses a preference you just gave it.** It rewrote your profile file itself, so an answer could disappear when another gstack command saved at the same moment. It now saves through `gstack-developer-profile --set-declared`, which waits its turn, checks each value and changes nothing when one is wrong or the profile can't be read. If you stop partway, the answers you gave are kept. Contributed by @garrytan-agents (#5915), like the rest of this entry.
+- On GPT models, questions come in one format. The model-specific instructions described a second one that contradicted the first.
+- `/ci-audit` says which checks its offline audit runs and names the seven it doesn't. Before, it claimed more than it checked.
+- `/skillify` gives the real limit for a skill name, 64 characters.
+- An engineering plan review with open findings can't be saved as clean. `gstack-review-log` refuses, says which counts are open and saves nothing.
+
+- **`/gstack-ship` pushes to your fork when you told git to push there.** If `branch.<name>.pushRemote` or `remote.pushDefault` names a remote, the branch goes to that remote. Before, gstack always pushed to `origin`, which failed when you may not write there. The check for keys before the push now covers exactly the commits your fork doesn't have yet, and the pull request still opens against the original repository. Without such a setting nothing changes. Found and first fixed by @woodsonl (#5817).
+
+- **A decision you redact stays gone on all your computers.** When you redacted a decision on one computer, compacted and synced, another computer that still had the old copy put the text back on the remote the next time it logged a decision. Now the redaction leaves a marker with the decision's id and no text. When another computer syncs, it removes that decision from its own files, doesn't push it, and says so in one line. Before, sync could also stop there and ask you to merge the decision log by hand; that is only needed now when the other computer compacted with an older gstack. Upgrade all your computers: an older gstack can still push its old copy. A redaction doesn't clean git's history, so a text that was synced once is still in older commits ([details](docs/gbrain-sync.md#redacted-decisions)).
+- `gstack-decision-log` refuses a new decision under the id of a redacted one, because it would never be shown.
+
+- **If you set `GSTACK_SKIP_ASIDE=1`, gstack no longer asks you to download Aside.** On a Mac, the browser skills used to treat "skip Aside" like "Aside is missing" and told you to download it, and `./setup` ended with the same suggestion. Now they say that Aside was skipped and use gstack's own browser. Reported by @keskinonur (#5928).
+
+- **Applying a suggestion in `/plan-tune` no longer wipes your developer profile.** When `developer-profile.json` couldn't be read, for example because a sync had left conflict markers in it, `gstack-distill-apply` replaced the whole file with the one setting it was changing and said `APPLIED`. Now it changes nothing, names the file to repair and keeps the suggestion for later. It also waits its turn when another gstack command is writing the profile, so neither change gets lost. The saved notes in `free-text-memory.json` are protected the same way.
+
+- **The notice and the question about usage counts no longer show a stray backslash.** They said `gstack\'s` where `gstack's` was meant.
+
+- **Upgrading no longer leaves links to files gstack stopped shipping.** After an update from 1.115.0.0, `~/.claude/skills/gstack-ship/DRIVER.md` and a few others would have pointed at nothing. `./setup` now removes such a link when gstack made it and its file is gone.
+
+### Added
+- **`DO_NOT_TRACK=1` now turns gstack's usage counts off, whatever is saved.** Nothing is logged or sent, and gstack doesn't ask about it.
+- **`gstack-telemetry-sync --show` prints exactly what the next send would hold, and sends nothing.**
+
+### Removed
+- **gstack is about 14,000 lines smaller, and everything you use still works.** These parts were no longer used by any skill:
+  - `gstack-security-dashboard` showed attacks found by the page checker that was already removed, so it had nothing new to show.
+  - `gstack-design-detect.ts` ran the optional impeccable checker. It now prints what to use instead: `gstack-design-lint <page>`, or your own `impeccable detect <page>`. The settings `design_detector` and `design_detector_install_prompted` do nothing any more; a line you have in `config.yaml` can stay.
+  - `$B domain-skill` saved notes about a website, but no skill read them back. It now points to `gstack-learnings-log`. Notes you saved stay on your disk.
+
+## [1.115.0.0] - 2026-12-25
+
+- **Two features nobody could use are gone: the `gstack-simple-review` command and the gbrain calibration write-back.** `gstack-simple-review` was off by default and no skill called it; use `/review` to check your changes and `/gstack-ship` to ship them. The write-back would have saved predictions to gbrain by itself, but no setting turned it on; your plans and reviews still go to gbrain as before. The old command now only prints what to use instead, without passing or blocking anything it checked, and if you left `BRAIN_CALIBRATION_WRITEBACK` set, gstack tells you once and carries on. Reviews and predictions you already saved are not touched.
+
+**Updates on the Stable channel now install only published releases.** Before gstack moves an install to the newest commit on the stable branch, it checks on GitHub that the commit has a release tag. If it doesn't, your install stays where it is and says so in one sentence, then looks again at the next check. This covers `/gstack-upgrade`, team installs that update themselves, the "new version" notice and Capy sessions. The `main` channel works as before. If your installs update from your own copy of gstack, copy the release tags there too.
+
+### Changed
+- **`/captain` is now one short page for running several agents, with a daily spending limit that refuses to start another agent.** It used to be a guide with 18 template files behind it. Now you answer two questions (how much may they spend in a day, and may agents merge their own green changes), and the page is all the lead agent has to read.
+- Whoever writes a change now lands it: the agent tests it, opens the pull request, merges the exact commit once its required checks are green, and sees it work. Until you say agents may merge, you do. Testing several changes together in a merge train is still there as an option, and its commands haven't changed.
+- With more than 10 finished changes waiting to land, nothing new starts until they're in. The count used to warn at more than 6, and only asked for the oldest ones to be handed over.
+- The page starts agents with a short program that adds up the day's spending at list price and refuses when what's left doesn't cover the unfinished ones plus one more. It can't stop agents that are already running, or a thread somebody starts without it. For that there's Capy's own Budget, which also cuts off running work.
+- `crew/docs/captain.md` keeps only what you look up: the commands for landing, merge trains, checking a thread before you archive it, and outside contributions.
+
+- **`/runaway-stopper` now notices when a crew wastes money, and it runs by itself.** `/captain`'s start program runs one check before every worker, and the first start creates a small "Hourly money check" thread that repeats it once an hour while workers run. There is nothing to set up.
+- Three kinds of waste stop new workers, each only when a quarter of your daily limit went out in six hours: finished changes pile up, long conversations are stored again on every wake, or changes are tested again and again without landing. The Captain gets one message with the dollars, the threads and the way out. If it's still so an hour later, no new worker starts until it's better, and you hear it once, in plain words. Your own systems, a stuck release and data at risk can still start, with a reason.
+- You also hear, once a day, when the daily limit is used up while workers still run. While all is well the check says nothing.
+- The check never cuts off running work, and it has no limit on tokens, a thread's age or review rounds. To switch the hourly check off, see the last lines of `/runaway-stopper`.
+
+- **The README now says which gstack version each test result measured, and that today's version hasn't been measured on those tasks.** The old results are shorter, and each says what became of the thing it tested. What the README says about `/review`, `/gstack-ship` and second-model reviews now matches what they do.
+
+- **The default install is nine skills instead of ten.** Unless you ask for more, gstack now suggests only `/office-hours`, `/review` and `/gstack-ship` by itself.
+- **`/gstack-ship` no longer writes a test plan file for `/qa`.** `/plan-eng-review` still writes one, and `gstack-test-plan-find` prints it.
+
+- **Old records block nothing, except an owner's stop.** A stop somebody typed, on this machine or in a pull request's description, and an approval the owner rejected still hold a merge. Set new ones with `gstack-land-check hold`. A stop kept only on one machine is seen only there.
+- `.gstack/approval-classes.json` is now read by `gstack-land-check`, before a merge. An approval has to name its class and digest (`for <class>@<digest>`); a plan's digest alone no longer counts.
+
+- **gstack asks three questions before it merges a pull request, and no longer checks review records.** Did the tests pass on this exact commit? Is a serious finding, a hold or a rejected approval still open? Did a change that can't be undone get its second look, by whom and on which commit? `gstack-land-check --pr <n> --sha <commit>` answers all three with yes or no and says how to fix each no.
+- **A change you can undo gets tests and CI, and no reviewers.** `/gstack-ship` starts none and writes no review receipt. Say how to undo the change in the pull request's description.
+- **A change that can delete data, leak something or send money gets readers.** Write `Can't be undone: <harm>` in the description, and `review/second-look.md` shows how to ask two models and put their answers on the pull request. One named, finished look is required; the page asks for two.
+- **Findings live on the pull request, each with an ID.** Every machine and every agent sees the same list. A closed finding stays closed unless the lines that settled it change. An unfinished answer never counts as a look, but what it found still does. On a public repository the wording of a finding stays on your machine.
+- **An app that posts for your agents can write on that list.** Name it in `.gstack/land-check.json` on the base branch: `{"trusted_accounts": ["capy-ai[bot]"]}`. What any other account without push access writes there shows as a warning and doesn't count. On Capy, `gstack-land-check` never posts as you; it hands the comment to Capy's own tool.
+- `/land-and-deploy`, `/review`, `/codex review` and the merge commands `gstack-ship-queue land`, `ready`, `train` and `wave` ask the same questions. `/land-and-deploy` asks again right before it merges.
+
+### Removed
+- The files in `captain/templates/`. A setup you already have keeps its own copies and goes on working. To switch, answer the page's two questions and copy its rules 1, 4, 5 and 6 into your `CREW.md`.
+
+- `gstack-runaway` and its handoff templates. They flagged threads by tokens and age, which says how much a thread worked and not whether the work was wasted.
+
+- **`/qa` and `/qa-only` are gone, because asking your agent directly does about as well for less money.** With Claude Opus 5.6 on six small apps, `/qa` found as many planted bugs as Claude Code without gstack (57 of 60 each) for about twice the time and cost. It found more real bugs nobody had planted, 46 against 38, but two plain runs at about the same total cost together found about as many. To test your app, ask your agent: "Test <address or command> like a user would. Report what you saw happen; don't fix anything yet."
+- **`/design-review` is gone, because the same request without it gave better pages for less money.** On 16 pages, two runs each, with Claude Opus 5.6, the skill won 4, lost 15, and 13 were too close to call. A session cost $1.45 against $0.94. To fix how a page looks, ask your agent: "Open <address> at desktop and phone width. Fix what looks wrong, and show me before and after screenshots." `/plan-design-review`, `/design-html`, `/ios-design-review` and `gstack-design-lint` stay.
+- **Upgrading removes these three skills on every host.** A skill of your own with one of those names stays; a copy you edited, and files you added to one, stay in place or move to `~/.gstack/backups/skills/`, and your saved test plans, reports and design files stay where they are. If your CLAUDE.md or AGENTS.md still names one of them, gstack points that out. The numbers, what to ask instead and how to get a skill back are in [Skills we deleted](docs/cut-skills.md).
+- **The preview tool only `/design-review` used is gone too.** That is `gstack-design-build` and `/design-review --build`.
+
+- **gstack no longer keeps review records.** Round counts, review receipts and their carries, the matching of findings from one round to the next, extra-round grants, reviewer plans and budgets, and the skill steps and checks that only served them are gone. Before a merge gstack asks its three questions and nothing else.
+- These commands are gone: `gstack-review-plan`, `gstack-review-dispatch`, `gstack-review-scope`, `gstack-review-continuity`, `gstack-receipt-count`, `gstack-state-matrix`, `gstack-built-verify`, `gstack-vendored-verify` and what was left of `gstack-simple-review`. `gstack-ship-receipt` only checks documentation sizes (`docs-caps`) now. Its other commands, `gstack-approvals rule` and `gate`, and `gstack-ship-queue ready --base-red` refuse and say what to do instead.
+- The ship policy keys `review`, `review_scope`, `review_content_patterns`, `review_vendored`, `review_built`, `bookkeeping` and `mechanical_retake` do nothing. gstack warns when it finds one; you can delete it.
+- The pull request description no longer gets a gstack footer.
+
+- `gstack-ship-queue land --accept-gate-disposition`. Close the finding instead, with `gstack-land-check close --accepted-by <owner> --words '<their words>'`.
+- Merges no longer refuse over a missing or old receipt, a round count or a review that ran against another commit. Records an older gstack wrote never block anything. If one still holds an open finding, add it with `gstack-land-check add`.
+
+### Fixed
+- **The docs no longer promise things gstack doesn't have.** The skill list now rates `/review` untested, because the version we measured has since been rewritten. The QA lead and the link to `/qa` are gone, the list of cut skills includes `/design-review`, and the note on an old screenshot says it is old.
+
+- **gstack now refuses to push a key that you committed and then deleted in a later commit.** Deleting it left the key in the older commit, and the push published that commit too, but both of gstack's checks looked only at the final code. `/gstack-ship` and the optional pre-push hook now read every commit the remote doesn't have yet. If one holds a key, they stop, name the commit and the file without printing the key, and tell you how to take it out of every commit that holds it.
+- `gstack-ship-release push` runs this check before every push, not only the early one, and prints the result as `SECRETS:`. Commits that came in with a merge of the base branch don't block you.
+- Both checks ask the remote which commits it already has, instead of trusting this clone's last fetch. If the remote can't be asked, `/gstack-ship` doesn't push. If your fork is behind the project it came from, a refusal can name one of that project's commits; the message then tells you to update the fork instead of rewriting the commit.
+- If a key of yours was pushed this way before this release, treat it as public and replace it. This release doesn't look through commits that are already on the remote.
+- One gap stays as it was: a key is missed when the line that identifies it, such as a private key's `BEGIN` line, isn't added by the same commit as the key itself.
+
+- **A pull request that changes hundreds of files can land.** `gstack-ship-queue land` answered "couldn't check" when GitHub's list of the changed files was longer than one megabyte.
+
+- **The secret check no longer stops you on ordinary code such as `owner_key: record.owner_key,`.** `gstack-pregate` told you to rotate and remove a credential when a field only copied the same-named field of another object. That line now passes in JavaScript, TypeScript, Rust and Go files. So does a Rust call that holds only names, in a `.rs` file, and a SQL placeholder such as `token=$2::uuid`, in JavaScript, TypeScript and `.sql` files. A secret written in the same place, on the same line, or on the next line of the same value fails the check as before.
+
+### For contributors
+- **The steps for rolling back a stable release now work with the rule that protects `stable`.** The rule refuses every force-push, so a repository admin switches it off for that one push and back on.
+
 ## [1.114.1.0] - 2026-12-24
 
 **One top model from another family now reads your whole `/autoplan` plan, once, before you approve it.** Claude's plan is read by the top OpenAI model your settings name, and a Codex plan by the top Claude model.
