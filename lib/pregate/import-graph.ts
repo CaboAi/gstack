@@ -10,9 +10,10 @@
  *      import) and literal directories (`test/fixtures/x` → `x/**`), and in
  *      Python, dotted `mock.patch` targets (`'pkg.mod.Class.method'`);
  *   3. the `bin/<name>` → `test/<name>*.test.*` convention (with and without
- *      the `gstack-` prefix), and RSpec's `[<root>/]spec/<path>_spec.rb` →
- *      `[<root>/]app/<path>.rb` or `[<root>/]<path>.rb` (Rails autoloads constants,
- *      so no require names the file);
+ *      the `gstack-` prefix), and in Ruby, RSpec's
+ *      `[<root>/]spec/<path>_spec.rb` and Minitest's `[<root>/]test/<path>_test.rb` →
+ *      `[<root>/]app/<path>.rb`, `[<root>/]lib/<path>.rb` or `[<root>/]<path>.rb`
+ *      (Rails autoloads constants, so no require names the file);
  *   4. explicit `.gstack/pregate.json` `dependencies` declarations;
  *   5. in a Django project, the files Django loads by name (lib/pregate/django.ts);
  *   6. in a Cargo crate, every `.rs` file and the Cargo.toml select the crate's
@@ -37,7 +38,7 @@ import { djangoEdges } from './django';
 import { rustEdges } from './rust';
 
 export const SOURCE_EXT = /\.(?:[cm]?[jt]sx?|gjs|gts|py|rb|sh|bash|go|rs|dart)$/;
-export const TEST_FILE_RE = /(?:^|\/)(?:test|tests|spec|__tests__)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)[^/]*\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.(?:py|go|rb)$|_spec\.rb$|(?:^|\/)[^/]*\.bats$|(?:^|\/)test\/(?:.*\/)?[^/]*_test\.dart$|(?:^|\/)(?:test|tests)\/.*[^/]-test\.(?:[cm]?[jt]sx?|gjs|gts)$/;
+export const TEST_FILE_RE = /(?:^|\/)(?:test|tests|spec|__tests__)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)[^/]*\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.(?:py|go|rb)$|_spec\.rb$|(?:^|\/)[^/]*\.(?:bats|test\.sh)$|(?:^|\/)test\/(?:.*\/)?[^/]*_test\.dart$|(?:^|\/)(?:test|tests)\/.*[^/]-test\.(?:[cm]?[jt]sx?|gjs|gts)$/;
 
 export interface Edge { from: string; via: 'import' | 'literal' | 'convention' | 'declared' | 'generated' | 'framework' }
 export interface Graph {
@@ -406,41 +407,84 @@ export function pythonCode(source: string): string {
   return parts.join('');
 }
 
-/** Dotted modules a Python source imports; `from a import b` also yields `a.b`, which may be a submodule. */
-function pythonImports(rel: string, source: string): string[] {
+/**
+ * Dotted modules a Python source imports; `from a import b` also yields `a.b`,
+ * which may be a submodule. A `relative` one is spelled from the repo root.
+ */
+function pythonImports(rel: string, source: string): Array<{ module: string; relative: boolean }> {
   const code = pythonCode(source).replace(/\\\r?\n/g, ' ');
-  const out: string[] = [];
+  const out: Array<{ module: string; relative: boolean }> = [];
   for (const m of code.matchAll(PY_IMPORT)) {
-    if (m[3]) { out.push(...pyNames(m[3])); continue; }
+    if (m[3]) { for (const module of pyNames(m[3])) out.push({ module, relative: false }); continue; }
     const base = pyFromBase(rel, m[1]!);
     if (base === null) continue;
-    if (base) out.push(base);
-    for (const name of pyNames(m[2]!)) out.push(base ? `${base}.${name}` : name);
+    const relative = m[1]!.startsWith('.');
+    if (base) out.push({ module: base, relative });
+    for (const name of pyNames(m[2]!)) out.push({ module: base ? `${base}.${name}` : name, relative });
   }
   return out;
 }
 
+const srcRoots = new WeakMap<Set<string>, Map<string, string[]>>();
 /**
- * A dotted module → its repo files (`a/b/__init__.py`, which Python prefers,
- * and `a/b.py`; both when both exist) plus the package `__init__.py` files
- * Python executes on the way; [] for a module outside the repo (stdlib,
- * site-packages), including one deeper than any repo path.
+ * Top-level Python name → the `src` directories that hold it, at any depth
+ * (`src/`, `backend/src/`): the src layout puts such a directory, not the
+ * repository root, on the import path. Deepest first.
  */
-function pythonModuleFiles(files: Set<string>, dotted: string): string[] {
-  const parts = dotted.split('.');
+function pythonSrcRoots(files: Set<string>): Map<string, string[]> {
+  let roots = srcRoots.get(files);
+  if (roots) return roots;
+  const sets = new Map<string, Set<string>>();
+  for (const f of files) {
+    if (!f.endsWith('.py')) continue;
+    const parts = f.split('/');
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (parts[i] !== 'src') continue;
+      const top = parts[i + 1]!.replace(/\.py$/, '');
+      sets.set(top, (sets.get(top) ?? new Set()).add(parts.slice(0, i + 1).join('/')));
+    }
+  }
+  roots = new Map([...sets].map(([top, dirs]) => [top, [...dirs].sort((a, b) => b.length - a.length)]));
+  srcRoots.set(files, roots);
+  return roots;
+}
+
+/**
+ * A dotted module → its files under one import root (`a/b/__init__.py`, which
+ * Python prefers, and `a/b.py`; both when both exist) plus the package
+ * `__init__.py` files Python executes on the way.
+ */
+function pythonFilesUnder(files: Set<string>, root: string, parts: string[]): string[] {
   if (parts.length > maxPathDepth(files) || parts.some(p => !p)) return [];
-  const p = parts.join('/');
+  const prefix = root ? `${root}/` : '';
+  const p = prefix + parts.join('/');
   const found = [`${p}/__init__.py`, `${p}.py`].filter(f => files.has(f));
   if (!found.length) return [];
-  const inits = parts.slice(0, -1).map((_, i) => `${parts.slice(0, i + 1).join('/')}/__init__.py`).filter(f => files.has(f));
+  const inits = parts.slice(0, -1).map((_, i) => `${prefix}${parts.slice(0, i + 1).join('/')}/__init__.py`).filter(f => files.has(f));
   return [...found, ...inits];
 }
 
-/** `'pkg.mod.Class.attr'` (a `mock.patch` target) → the longest dotted prefix that is a repo module. */
-function pythonPatchTarget(files: Set<string>, ref: string): string[] {
+/**
+ * The repo files a dotted module names in `rel`; [] for a module outside the
+ * repo (stdlib, site-packages), including one deeper than any repo path. It is
+ * looked up from the repository root and in the nearest `src/` beside `rel` or
+ * above it; found in neither, in every other `src/`, since a test may live
+ * outside the package it covers.
+ */
+function pythonModuleFiles(files: Set<string>, rel: string, dotted: string): string[] {
+  const parts = dotted.split('.');
+  const atRoot = pythonFilesUnder(files, '', parts);
+  const inSrc = (pythonSrcRoots(files).get(parts[0]!) ?? []).map(root => ({ root, found: pythonFilesUnder(files, root, parts) })).filter(h => h.found.length);
+  const near = inSrc.find(h => rel.startsWith(h.root.slice(0, -'src'.length)));
+  if (near) return [...new Set([...atRoot, ...near.found])];
+  return atRoot.length ? atRoot : inSrc.flatMap(h => h.found);
+}
+
+/** `'pkg.mod.Class.attr'` (a `mock.patch` target) in `rel` → the longest dotted prefix that is a repo module. */
+function pythonPatchTarget(files: Set<string>, rel: string, ref: string): string[] {
   const parts = ref.split('.').slice(0, maxPathDepth(files));
   for (let n = parts.length; n >= 1; n--) {
-    const hit = pythonModuleFiles(files, parts.slice(0, n).join('.'));
+    const hit = pythonModuleFiles(files, rel, parts.slice(0, n).join('.'));
     if (hit.length) return hit;
   }
   return [];
@@ -563,7 +607,7 @@ export function referencesIn(files: Set<string>, dirs: Set<string>, rel: string,
     for (const m of scanText.matchAll(/^\s*(?:import|export)\s+type\b[^;'"]*?\bfrom\s+['"]([^'"]+)['"]/gm)) importOf(m[1]!);
   }
   const python = rel.endsWith('.py');
-  if (python) for (const mod of pythonImports(rel, source)) for (const t of pythonModuleFiles(files, mod)) out.push({ target: t, via: 'import' });
+  if (python) for (const { module, relative } of pythonImports(rel, source)) for (const t of relative ? pythonFilesUnder(files, '', module.split('.')) : pythonModuleFiles(files, rel, module)) out.push({ target: t, via: 'import' });
   // Literals carry dependencies only from the test tree and from bin/ and shell
   // sources (a test spawns a bin; a bash bin calls a sibling). Prose and
   // manifests name everything and would make every file a hub.
@@ -572,7 +616,7 @@ export function referencesIn(files: Set<string>, dirs: Set<string>, rel: string,
   for (const m of source.matchAll(QUOTED)) {
     const targets = resolveRefs(files, dirs, rel, m[1]!, true, config);
     for (const target of targets) out.push({ target, via: 'literal' });
-    if (python && PY_DOTTED.test(m[1]!)) for (const f of pythonPatchTarget(files, m[1]!)) out.push({ target: f, via: 'literal' });
+    if (python && PY_DOTTED.test(m[1]!)) for (const f of pythonPatchTarget(files, rel, m[1]!)) out.push({ target: f, via: 'literal' });
   }
   for (const m of source.matchAll(JOIN)) {
     const segments = [...m[1]!.matchAll(/['"`]([^'"`]+)['"`]/g)].map(s => s[1]!);
@@ -604,10 +648,10 @@ function conventionBins(test: string, files: Set<string>): string[] {
   return out;
 }
 
-/** The Ruby sources an RSpec spec names by convention: spec/models/user_spec.rb names app/models/user.rb, spec/lib/parser_spec.rb names lib/parser.rb, and an engine's engines/x/spec/... names engines/x/app/... the same way. */
+/** The Ruby sources an RSpec spec or a Minitest test names by convention: spec/models/user_spec.rb and test/models/user_test.rb name app/models/user.rb, test/lib/parser_test.rb and a gem's test/parser_test.rb name lib/parser.rb, and an engine's engines/x/test/... names engines/x/app/... the same way. */
 function conventionRubySubjects(test: string, files: Set<string>): string[] {
-  const m = /^((?:.+\/)?)spec\/(.+)_spec\.rb$/.exec(test);
-  return m ? [`${m[1]}app/${m[2]}.rb`, `${m[1]}${m[2]}.rb`].filter(f => files.has(f)) : [];
+  const m = /^((?:.+\/)?)(spec|test)\/(.+)_\2\.rb$/.exec(test);
+  return m ? ['app/', 'lib/', ''].map(dir => `${m[1]}${dir}${m[3]}.rb`).filter(f => files.has(f)) : [];
 }
 
 export interface BuildOptions {
@@ -642,7 +686,7 @@ export function buildGraph(repoRoot: string, opts: BuildOptions = {}): Graph {
   const rust = rustEdges(all, rel => readRepoFile(repoRoot, rel, maxBytes));
   for (const t of rust.tests) graph.tests.add(t);
   for (const e of rust.edges) addEdge(graph, e.dependency, e.dependent, e.via);
-  const django = djangoEdges({ files: [...files], tests: graph.tests, read: rel => pySources.get(rel) ?? readRepoFile(repoRoot, rel, maxBytes), code: pythonCode, resolveDotted: dotted => pythonPatchTarget(files, dotted) });
+  const django = djangoEdges({ files: [...files], tests: graph.tests, read: rel => pySources.get(rel) ?? readRepoFile(repoRoot, rel, maxBytes), code: pythonCode, resolveDotted: (dotted, from) => pythonPatchTarget(files, from, dotted) });
   for (const e of django) addEdge(graph, e.dependency, e.dependent, 'framework');
   for (const test of graph.tests) for (const subject of [...conventionBins(test, files), ...conventionRubySubjects(test, files)]) addEdge(graph, subject, test, 'convention');
   if (opts.goneSources) {
@@ -689,6 +733,25 @@ export function testsFor(graph: Graph, file: string, declarations: Record<string
   if (declaredNone) provenance.push(`${file}: declared no lane needed (.gstack/pregate.json dependencies)`);
   if (tests.size === 0 && !declaredNone) provenance.push(...noLaneExplanation(graph, file));
   return { file, tests: [...tests].sort(), provenance, declaredNone };
+}
+
+/** The `dependencies` targets that can never select a test: nothing at that path, or a file that is no test and that no test depends on (#5377). `at` keeps the entries whose glob covers one of those paths. */
+export function deadDependencies(graph: Graph, declarations: Record<string, string[]>, at?: readonly string[]): string[] {
+  const lines: string[] = [];
+  for (const [glob, targets] of Object.entries(declarations)) {
+    if (at && !at.some(f => matchesAny([glob], f))) continue;
+    for (const target of new Set(targets)) {
+      if (graph.tests.has(target) || testsFor(graph, target).tests.length) continue;
+      lines.push(`dependencies[${JSON.stringify(glob)}] names ${target}, which selects no test: ${graph.files.has(target) && !isTestFile(target) ? 'it is not a test file by its name, and no test depends on it' : 'no such file'}`);
+    }
+  }
+  return lines;
+}
+
+/** `deadDependencies` for a whole policy; the repo is read only when an entry names something that is not plainly a test file. */
+export function deadDependenciesIn(repoRoot: string, declarations: Record<string, string[]>): string[] {
+  const plain = (t: string) => isTestFile(t) && fs.existsSync(path.join(repoRoot, t));
+  return Object.values(declarations).flat().every(plain) ? [] : deadDependencies(buildGraph(repoRoot, { declarations }), declarations);
 }
 
 /** Why the graph may have missed a file's tests: unresolved repo-path specifiers in test files and unfollowed `extends`. */

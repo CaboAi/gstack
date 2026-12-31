@@ -196,6 +196,44 @@ describe('import graph (static imports ∪ repo-path literals ∪ bin convention
     expect(testsFor(g, 'pkg.patched.Thing.run').tests).toEqual(['tests/test_patch.py']);
     expect(testsFor(g, 'pkg/__init__.py').tests).toEqual(['tests/test_adversarial.py', 'tests/test_escaped.py', 'tests/test_inline.py', 'tests/test_patch.py', 'tests/test_semicolon.py']);
   });
+
+  // Value: protects=a changed module in a src-layout Python project selects the tests that import or patch it; fails_when=it stops with
+  //   "has no test lane" (#6034), or a test of one service selects for another service's same-named package; why_new=dotted names resolved from
+  //   the repository root only; seam=fixture repo; no_claim=import roots configured under any other name (pythonpath, package_dir)
+  test('python: an import or a mock.patch target maps to a package under src/, at the root or in a subproject (#6034)', () => {
+    const repo = fixture();
+    commit(repo, {
+      'src/mypkg/__init__.py': '',
+      'src/mypkg/calc.py': 'from .ops import plus\n',
+      'src/mypkg/ops.py': 'def plus(a, b):\n    return a + b\n',
+      'src/mypkg/patched.py': 'def run():\n    return 1\n',
+      'src/mypkg/unused.py': 'U = 1\n',
+      'src/single.py': 'S = 1\n',
+      'tests/test_calc.py': 'from mypkg.calc import plus\nimport single\n',
+      'tests/test_patch.py': "from unittest.mock import patch\n\ndef test_run():\n    with patch('mypkg.patched.run'):\n        pass\n",
+      'backend/src/app/__init__.py': '',
+      'backend/src/app/main.py': 'B = 1\n',
+      'backend/tests/test_main.py': 'from app.main import B\n',
+      'worker/src/app/main.py': 'W = 1\n',
+      'worker/tests/test_main.py': 'from app.main import W\n',
+      'e2e/test_both.py': 'import app.main\n',
+      'app/main.py': 'ROOT = 1\n',
+      'worker/src/jobs/run.py': 'J = 1\n',
+      'e2e/test_jobs.py': 'from jobs import run\n',
+    });
+    const g = buildGraph(repo.work);
+    expect(testsFor(g, 'src/mypkg/calc.py').tests).toEqual(['tests/test_calc.py']);
+    expect(testsFor(g, 'src/mypkg/ops.py').tests).toEqual(['tests/test_calc.py']);
+    expect(testsFor(g, 'src/single.py').tests).toEqual(['tests/test_calc.py']);
+    expect(testsFor(g, 'src/mypkg/patched.py').tests).toEqual(['tests/test_patch.py']);
+    expect(testsFor(g, 'src/mypkg/__init__.py').tests).toEqual(['tests/test_calc.py', 'tests/test_patch.py']);
+    expect(testsFor(g, 'src/mypkg/unused.py').tests).toEqual([]);
+    expect(testsFor(g, 'backend/src/app/main.py').tests).toEqual(['backend/tests/test_main.py']);
+    expect(testsFor(g, 'backend/src/app/__init__.py').tests).toEqual(['backend/tests/test_main.py']);
+    expect(testsFor(g, 'worker/src/app/main.py').tests).toEqual(['worker/tests/test_main.py']);
+    expect(testsFor(g, 'app/main.py').tests).toContain('e2e/test_both.py');
+    expect(testsFor(g, 'worker/src/jobs/run.py').tests).toEqual(['e2e/test_jobs.py']);
+  });
 });
 
 describe('literals (pure)', () => {
@@ -1885,3 +1923,56 @@ describe('Ember-style -test files (#5377)', () => {
   }, 60_000);
 });
 
+// Reported by @Markhenn (#5377); rebuilt from gstack#5904 by @ferqis.
+describe('shell suites and dependencies entries that select nothing (#5377)', () => {
+  const noWorkflows = (repo: ReturnType<typeof fixture>) => {
+    commit(repo, { '.github/workflows/free-tests.yml': null, '.github/workflows/windows.yml': null }, 'no workflows');
+    repo.git('push', '-q', 'origin', 'HEAD:main');
+    repo.git('fetch', '-q', 'origin');
+  };
+
+  test('a *.test.sh suite runs through the declared runner when its script changes', () => {
+    for (const f of ['tools/check-map.test.sh', 'a.test.sh']) expect(isTestFile(f)).toBe(true);
+    for (const f of ['tools/check-map.sh', 'tools/test.sh', 'tools/check-map.test.sh.bak', 'tools/check-map.test.shx']) expect(isTestFile(f)).toBe(false);
+    const repo = fixture({
+      pregate: { ...BASE_PREGATE, runner: 'sh scripts/run-tests.sh {files}', dependencies: { 'tools/check-map.sh': ['tools/check-map.test.sh'] } },
+      baseFiles: {
+        'tools/check-map.sh': '#!/bin/sh\necho v1\n',
+        'tools/check-map.test.sh': '#!/bin/sh\n[ "$(sh tools/check-map.sh)" = v1 ]\n',
+        'scripts/run-tests.sh': '#!/bin/sh\nfor f in "$@"; do sh "$f" || { echo "failed $f"; exit 1; }; done\necho "ran $*"\n',
+      },
+    });
+    noWorkflows(repo);
+    commit(repo, { 'tools/check-map.sh': '#!/bin/sh\necho v1 # same answer\n' });
+    const ok = pregate(repo, ['--only', 'lanes', '--explain']);
+    expect(ok.status, ok.out).toBe(EXIT.ok);
+    expect(ok.out).toContain('ran tools/check-map.test.sh');
+    commit(repo, { 'tools/check-map.sh': '#!/bin/sh\necho v2\n' });
+    const broken = pregate(repo, ['--only', 'lanes']);
+    expect(broken.status, broken.out).not.toBe(EXIT.ok);
+    expect(broken.out).toContain('PREGATE_LANE_FAILED');
+  }, 60_000);
+
+  test('validate and lanes name an entry that selects nothing, and stay quiet about a helper that tests use', () => {
+    const repo = fixture({
+      pregate: { ...BASE_PREGATE, dependencies: { 'lib/a.js': ['tests/lonely.js'], 'lib/b.js': ['tests/gone.test.ts'], 'lib/c.js': ['tests/helper.ts'], 'lib/d.js': ['tests/d.test.ts'], 'docs/**': [] } },
+      baseFiles: {
+        'lib/a.js': 'module.exports = 1;\n', 'lib/b.js': 'module.exports = 1;\n', 'lib/c.js': 'module.exports = 1;\n', 'lib/d.js': 'module.exports = 1;\n',
+        'tests/lonely.js': 'module.exports = 1;\n', 'tests/helper.ts': 'export const h = 1;\n',
+        'tests/d.test.ts': "import { h } from './helper';\nimport { expect, test } from 'bun:test';\ntest('h', () => expect(h).toBe(1));\n",
+      },
+    });
+    const lonely = 'dependencies["lib/a.js"] names tests/lonely.js, which selects no test: it is not a test file by its name, and no test depends on it';
+    const v = runBin(repo, 'gstack-pregate', ['validate']);
+    expect([v.status, v.out]).toEqual([EXIT.ok, expect.stringContaining('PREGATE_CONFIG_VALID')]);
+    expect(v.err.split('\n').filter(l => l.startsWith('PREGATE_DEPENDENCY_WARN: '))).toEqual([
+      `PREGATE_DEPENDENCY_WARN: ${lonely} (a warning, not a failure)`,
+      'PREGATE_DEPENDENCY_WARN: dependencies["lib/b.js"] names tests/gone.test.ts, which selects no test: no such file (a warning, not a failure)',
+    ]);
+    noWorkflows(repo);
+    commit(repo, { 'lib/a.js': 'module.exports = 2;\n' });
+    const lanes = pregate(repo, ['--only', 'lanes', '--explain']);
+    expect(lanes.out).toContain(lonely);
+    expect(lanes.out).not.toContain('tests/gone.test.ts');
+  }, 60_000);
+});

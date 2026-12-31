@@ -1,1 +1,1 @@
-{"blob":"0ffb3d25204bf160955306ce697221d55b2970f5","since":11,"nonBehavioral":"Removes the paid cases, budgets and selection rows of the old /ship page's sections; no remaining case's prompt, grader, budget or threshold changes"}
+{"blob":"ebaeede1afc8dd1043dfb1bde0f5e8b16d016b61","since":11,"nonBehavioral":"Drops a deleted helper from the list of the pull request profile"}

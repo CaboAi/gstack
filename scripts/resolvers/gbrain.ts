@@ -13,9 +13,8 @@
  *
  * Brain-aware planning (T4 / v1.48 plan): adds two resolvers powered by
  * the bin/gstack-brain-cache CLI and scripts/brain-cache-spec.ts. The new
- * resolvers fire only for the 5 planning skills registered in
- * SKILL_DIGEST_SUBSETS (office-hours, plan-ceo-review, plan-eng-review,
- * plan-design-review, plan-devex-review).
+ * resolvers fire only for the 3 planning skills registered in
+ * SKILL_DIGEST_SUBSETS (office-hours, plan-design-review).
  */
 import type { TemplateContext } from './types';
 import {
@@ -39,11 +38,7 @@ interface SkillSaveMeta {
 
 const skillSaveMap: Record<string, SkillSaveMeta> = {
   'office-hours':         { slugPrefix: 'office-hours',    title: 'Office Hours',    tag: 'design-doc' },
-  'plan-ceo-review':      { slugPrefix: 'ceo-plans',       title: 'CEO Plan',        tag: 'ceo-plan' },
-  'plan-eng-review':      { slugPrefix: 'eng-reviews',     title: 'Eng Review',      tag: 'eng-review' },
   'plan-design-review':   { slugPrefix: 'design-reviews',  title: 'Design Review',   tag: 'design-review' },
-  'plan-devex-review':    { slugPrefix: 'devex-reviews',   title: 'Devex Review',    tag: 'devex-review' },
-  'retro':                { slugPrefix: 'retros',          title: 'Retro',           tag: 'retro' },
   'design-consultation':  { slugPrefix: 'design-systems',  title: 'Design System',   tag: 'design-system' },
 };
 
@@ -64,8 +59,7 @@ see \`docs/gbrain-write-surfaces.md\` §Context Load.`;
 }
 
 export function generateGBrainSaveResults(ctx: TemplateContext): string {
-  // gbrain v0.18+ uses `gbrain put <slug>` (NOT the deprecated `put_page`
-  // MCP op). Compressed in v1.50.0.0: the inline heredoc + entity-stub +
+  // Pages are saved with bin/gstack-gbrain, never with gbrain directly. Compressed in v1.50.0.0: the inline heredoc + entity-stub +
   // throttle + backlink prose moved to docs/gbrain-write-surfaces.md
   // §Save Template, which the agent reads on demand when it actually
   // saves. The compact pointer keeps non-gbrain users' token overhead
@@ -80,7 +74,8 @@ export function generateGBrainSaveResults(ctx: TemplateContext): string {
 
 If the skill output is worth preserving, write the page (frontmatter + markdown)
 into a private file with your file-write tool and run
-\`gbrain put "<slug>" --source default < "<page-file>"\`. Full template (frontmatter
+\`${ctx.paths.binDir}/gstack-gbrain put "<slug>" --source default < "<page-file>"\`. On failure keep the
+file and go on: no retry, no other way to save. Full template (frontmatter
 shape, entity stubs, throttle handling): see \`docs/gbrain-write-surfaces.md\` §Save Template.`;
   }
 
@@ -94,12 +89,12 @@ repo root, write the page into the printed file with your file-write tool
 then markdown body), then:
 
 \`\`\`bash
-gbrain put "${meta.slugPrefix}/<feature-slug>" --source default < "<page-file>" && rm "<page-file>"
+${ctx.paths.binDir}/gstack-gbrain put "${meta.slugPrefix}/<feature-slug>" --source default < "<page-file>" && rm "<page-file>"
 \`\`\`
 
-Read the saved page back before claiming persistence. Then create stub pages for
-person/org entities. Non-zero exit (throttle included) is transient: don't retry
-inline. Full template + read-back: \`docs/gbrain-write-surfaces.md\` §Save Template.`;
+Read the saved page back before claiming persistence. Save person/org stub pages
+the same way. On failure keep the file and go on: no retry, no other way to save.
+Template: \`docs/gbrain-write-surfaces.md\` §Save Template.`;
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -143,9 +138,7 @@ export function generateBrainPreflight(ctx: TemplateContext): string {
     goals: 'If `goals` digest lists active goals, frame recommendations against them.',
     'recent-decisions': 'If `recent-decisions` digest names a prior scope/architecture choice, flag if this plan contradicts.',
     'user-profile': 'If `user-profile` digest carries calibration pattern statements ("tends to over-engineer security"), surface them when relevant.',
-    'developer-persona': 'If `developer-persona` digest describes the builder workflow or friction tolerance, adapt the DX recommendations.',
     brand: 'If `brand` digest names visual principles or constraints, use them before asking about design taste.',
-    'competitive-intel': 'If `competitive-intel` digest names peer products or workflow expectations, use them as comparison context.',
     salience: 'If `salience` digest surfaces recent local context, treat it as a pointer to verify rather than a standalone fact.',
   };
   const usageLines = subset
@@ -156,7 +149,7 @@ export function generateBrainPreflight(ctx: TemplateContext): string {
 
   return `## Brain Context (preflight)
 
-${ctx.skillName === 'plan-eng-review' ? 'After the Scope gate, before later review questions, load the brain\'s structured context' : 'Before asking any clarifying questions, load the brain\'s structured context'}
+Before asking any clarifying questions, load the brain's structured context
 for this project. The cache layer handles staleness, refresh, and stale-but-
 usable fallback automatically. Skip questions whose answers are already
 present in the loaded context; ground recommendations in what the brain
@@ -189,12 +182,10 @@ export function generateBrainCacheRefresh(ctx: TemplateContext): string {
   const binDir = ctx.paths.binDir;
   return `## Brain Cache Background Refresh
 
-${ctx.skillName === 'plan-ceo-review' ? `After the exit gate passes, start this nonblocking refresh before telemetry.
-Then return to the finalization instructions below; the user need not wait for
-the refresh process.` : `After the skill's work completes (and telemetry has logged), kick a
+After the skill's work completes (and telemetry has logged), kick a
 background refresh of any cache digest that's getting close to its TTL.
 This is non-blocking — the user doesn't wait. Next invocation benefits
-from the warm cache.`}
+from the warm cache.
 
 \`\`\`bash
 SLUG=$(${binDir}/gstack-slug --get SLUG 2>/dev/null) || true

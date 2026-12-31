@@ -51,7 +51,7 @@ describeIfSelected('Base branch detection', ['review-base-branch'], () => {
 
     // Extract only Step 1 (base branch detection and the diff).
     const full = fs.readFileSync(path.join(ROOT, 'review', 'SKILL.md'), 'utf-8');
-    const extracted = sliceBetween(full, '## Step 1: Find the diff', '## Step 3: Review it');
+    const extracted = sliceBetween(full, '## 1. Load the change', '## 2. Independent readers');
     fs.writeFileSync(path.join(dir, 'review-SKILL.md'), extracted);
 
     const result = await runSkillTest({
@@ -136,9 +136,9 @@ describeIfSelected('Review Dashboard Via Attribution', ['review-dashboard-via'],
     ].join('\n'));
     fs.chmodSync(path.join(mockBinDir, 'gstack-review-read'), 0o755);
 
-    // Extract only the Review Readiness Dashboard section from /plan-eng-review
+    // Extract only the Review Readiness Dashboard section from /plan-design-review
     // (copying the full file causes agent context bloat and timeouts)
-    const fullSkill = fs.readFileSync(path.join(ROOT, 'plan-eng-review', 'sections', 'review-sections.md'), 'utf-8');
+    const fullSkill = fs.readFileSync(path.join(ROOT, 'plan-design-review', 'sections', 'review-sections.md'), 'utf-8');
     const dashStart = fullSkill.indexOf('## Review Readiness Dashboard');
     const dashEnd = fullSkill.indexOf('\n## ', dashStart + 1);
     const dashSection = fullSkill.slice(dashStart, dashEnd > dashStart ? dashEnd : undefined);

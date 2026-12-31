@@ -941,8 +941,7 @@ Bun first.
 
 **On Windows (Git Bash), from 1.91.31: a false positive.** If every
 TypeScript hook fails with `bun could not bundle the TypeScript entry` (the
-question-log, question-preference, auq-error-fallback and timeline-stop hooks,
-`/plan-ceo-review`'s mode-handoff hook),
+question-log, question-preference, auq-error-fallback and timeline-stop hooks),
 your hooks are fine. Git Bash handed Bun its paths as `C:/…` while the checker
 looked them up as `/c/…` (#3088, #3100); the checker on main reads both
 spellings. The same Git Bash spelling made `/gstack-upgrade` stop with
@@ -960,8 +959,8 @@ refusal line, and later auto-updates go through.
 **Meaning, everywhere else.** Claude Code runs gstack's hook shims through
 `/bin/sh`, and a hook that does not parse exits 2, which blocks the tool call
 it guards in every session. Setup parse-checks every hook it registers and
-every hook a skill's frontmatter runs (`/autoplan`, `/careful`, `/freeze`,
-`/guard` and `/plan-ceo-review`): the shim, the gstack shell
+every hook a skill's frontmatter runs (`/autoplan`, `/careful`, `/freeze`
+and `/guard`): the shim, the gstack shell
 helpers it sources (such as `careful/bin/hook-extract.sh` and
 `bin/gstack-state-root.sh`), and the TypeScript it runs with its local imports.
 A merge conflict marker line in any of those files fails as `unresolved merge
@@ -2113,8 +2112,7 @@ the readiness dashboard and the PR body, and never count it as a pass.
   numbered items are not counted as findings. The `spec` gate reads its
   `SCORE:` and `AMBIGUITIES:` lines instead, and a `/codex` consult or
   challenge answer is checked only for whether it ran.
-- **Design proposals** (the design-direction voices in /design-consultation
-  and /office-hours) are read with the `proposal` gate: a completed proposal
+- **Design proposals** (the design-direction voices in /design-consultation) are read with the `proposal` gate: a completed proposal
   needs only its `Recommendation: ... because ...` line.
 
 Outside-review prompts ask the reviewer to label each finding Critical, High,
@@ -2582,34 +2580,7 @@ or `CODEX_MODE: disabled`, and /gstack-ship and /review show the outside review 
 
 ---
 
-<a id="outside-voice-unavailable"></a>
-### `Outside voice unavailable: <cause>. Fix: <fix>. Continuing to ... (OUTSIDE_VOICE_UNAVAILABLE)`
-
-**Meaning.** `/plan-ceo-review`, `/plan-eng-review` or `/plan-devex-review` ran
-without a second opinion. The outside provider (Codex, or Claude Code under the
-Codex host) did not run or failed, and the native fallback could not supply a
-bounded review either. That fallback dispatches the built-in Plan subagent in
-the background next to a five-minute background timer, and stops whichever is
-still running when the other ends. The cause names which part was missing:
-`Plan agent type not offered`, `TaskStop not offered`, `background tasks
-unavailable`, `no complete report within five minutes`, or a failed status.
-The review-log row carries the same cause as `unavailable_reason`. Claude Code
-2.1.277 removed the TaskOutput tool the fallback used before, so on older
-gstack every native fallback on current Claude Code ended here.
-
-**What is kept.** The native plan review itself is complete. The row is
-recorded with `status: unavailable`, never as a clean review; a late or partial
-reviewer result is not counted.
-
-**Fix.** Repair the provider the line names: install it, or run `codex login`
-(in your terminal or Git Bash). For the native fallback, run Claude Code 2.1.277
-or later with background tasks enabled (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`
-unset, not in bare mode). Then re-run the review.
-
-**Expected result.** An `OUTSIDE VOICE (...)` report, or `CODEX SAYS (plan
-review — outside voice)` when the provider runs.
-
-## /gstack-ship, /review and /document-release
+## /gstack-ship and /review
 
 <a id="ship-no-version-source"></a>
 ### `Shipped without a version change: no version source is configured (no VERSION file, no .gstack/version-path). ...`
@@ -2704,31 +2675,6 @@ plan; the audit is `not run`.
 **Fix.** Add `Plan: docs/designs/<file>.md` to the PR body, or run /autoplan.
 
 **Expected result.** The next /gstack-ship or /review prints the audit against that plan.
-
-<a id="plan-eng-review-not-persisted"></a>
-### `PERSISTED: no` / `PERSIST: gstack-review-log '{...}'` / `no saved Eng Review: run the PERSIST: line ...`
-
-**Meaning.** /plan-eng-review ran where the caller forbids writes (for example
-a delegating agent keeps the reviewer read-only, so it cannot edit the plan it
-judges). The review completed: it ends `DONE` with `PERSISTED: no`, records
-telemetry `success`, and returns the full report and decision ledger in its
-reply. Nothing was saved, so gstack's review records hold no Eng Review. A real failure (a
-permitted save that failed, stale evidence) still ends `BLOCKED`.
-
-**What is kept.** The reply holds the complete report; its last line is the
-review-log command with this review's values.
-
-**Fix.** From the reviewed repository, run the reply's last line without the
-`PERSIST: ` prefix:
-
-```bash
-~/.claude/skills/gstack/bin/gstack-review-log '{"skill":"plan-eng-review",...}'
-```
-
-Or rerun /plan-eng-review where it may write its report and log.
-
-**Expected result.** `gstack-review-read` lists the `plan-eng-review` entry and
-/gstack-ship's dashboard shows the Eng Review row (CLEAR when its status is `clean`).
 
 <a id="learnings-bun-missing"></a>
 ### `gstack-learnings-search: bun not found on PATH, so learnings could not be read. Fix: ...`
@@ -3281,7 +3227,7 @@ exact tokens it finds in these positions:
 - in a closed `gstack-receipt-runs` block (the earlier /gstack-ship runs listed
   under the receipt) that opens outside any other fenced code block, the
   top-level `run` value of a line whose JSON matches its `JSON.stringify`
-  rendering byte for byte, with a 40-hex `head` and a `run` shaped like that
+  rendering byte for byte, with a full `head` (40 or 64 hex) and a `run` shaped like that
   session id (#4725). A phone number in another field of the same line, a
   `run` of any other shape, a session id under another key, a spaced or
   reordered line, and a block inside another fence or left open still
@@ -3549,7 +3495,7 @@ These codes come from `bin/gstack-modules` and `gen-skill-docs --loadout/--modul
 <a id="module-spec-invalid"></a>
 ### `MODULE_SPEC_INVALID: …`
 
-**Meaning.** A `--modules` token is not `-<module id>` or `+<module id>`, both `--loadout` and `--modules` were given, `gen:skill-docs` got a selection with exclusions but no `--out-dir`, or a render flag is missing or malformed. **Fix.** Write the spec as `<loadout>,-<id>,+<id>` (for example `full,-section:office-hours/second-opinion`) and pass the flags `bin/gstack-modules --help` lists.
+**Meaning.** A `--modules` token is not `-<module id>` or `+<module id>`, both `--loadout` and `--modules` were given, `gen:skill-docs` got a selection with exclusions but no `--out-dir`, or a render flag is missing or malformed. **Fix.** Write the spec as `<loadout>,-<id>,+<id>` (for example `full,-section:office-hours/design-and-handoff`) and pass the flags `bin/gstack-modules --help` lists.
 
 <a id="module-unknown"></a>
 ### `MODULE_UNKNOWN: "<id>" is not a module`
@@ -3606,7 +3552,7 @@ These codes come from `bin/gstack-clean`, which reclaims old codex scratch in `<
 `gstack-pr-wait <pr> [--repo owner/name] [--until green|ready|any-change]
 [--interval SECONDS] [--timeout MINUTES] [--exclude CHECK,...]` watches one pull request and prints
 one stdout line per real event, prefixed `#<pr>`; progress and recoverable
-errors go to stderr. `/land-and-deploy` Step 3 runs it with `--until green`.
+errors go to stderr. `/land-and-deploy` runs it with `--until green`.
 Exit 0 means the `--until` condition is met or the PR merged; exit 1 and 2
 end with one of the two codes below. `green` gates on every check on the
 head, as `gstack-ci-gate` does, so the two never disagree. Both read every
@@ -3619,7 +3565,8 @@ replaced a cancelled one (a workflow with `concurrency: cancel-in-progress`):
 passing, or pending while it runs, as `ready` does; a failed run beside a newer
 pass still blocks. A check the base
 branch requires (rulesets and classic branch protection) counts as pending
-until it appears. `--exclude <check,...>` leaves a named non-required check
+until it appears. When every check was skipped nothing shows a test
+passed, so that is never `green`. `--exclude <check,...>` leaves a named non-required check
 out of the verdict, as `gstack-ci-gate --exclude` does: it neither holds
 `green` while pending nor blocks when it fails, and the first poll logs
 `excluded from the verdict: <names>`; a required check cannot be excluded
@@ -3642,7 +3589,8 @@ taken over by the next watcher for that PR once the pid is gone.
 
 **Meaning.** Exit 1. The condition cannot be met without a change to the PR:
 the lines above it say which. A check failed (name and link; `required check
-failed` when the base branch requires it); the merge state is DIRTY (the branch
+failed` when the base branch requires it); every check was skipped, so nothing
+shows a test passed on the commit; the merge state is DIRTY (the branch
 conflicts with its base); the PR was closed without merging; `--until ready` is
 blocked by unresolved review threads or a BEHIND branch; GitHub stayed
 unreachable for ten polls, or answered with a non-transient error
@@ -3650,7 +3598,9 @@ unreachable for ten polls, or answered with a non-transient error
 minutes) with the condition unmet (`gstack-pr-wait stopped: no green after 60
 minutes; still pending: <checks>`).
 
-**Fix.** Act on the named line: fix the failing check and push, rebase or
+**Fix.** Act on the named line: fix the failing check and push, find out why every
+check was skipped (often a path filter or an `if:` in the workflow) and get a test
+to run, rebase or
 update the branch, resolve the threads, or read the gh message. After a
 timeout, decide whether the pending checks are worth waiting for and start
 again, with `--timeout 0` to wait without limit. Then start `gstack-pr-wait`
@@ -3675,113 +3625,6 @@ PR that needs action.
 status`, fix the named local error, or let the running watcher finish. If no
 events reach you from the named pid, `kill <pid>` and start again; a lock
 whose pid is no longer alive is taken over without that step.
-
-## gstack-error-capture
-
-`gstack-error-capture` runs one target CLI for `/devex-review` Step 3 with no
-terminal, a scrubbed environment and a private temporary HOME, and prints one
-redacted JSON record. Its own failures print one stderr line,
-`gstack-error-capture: <what>; fix: <fix> (<CODE>)`, and no record. Exit 2 is a
-usage error, 3 a refusal, 1 a helper failure. `gstack-error-capture --help` lists
-every flag and code.
-
-<a id="dx-capture-usage"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_USAGE)`
-
-**Meaning.** Gstack-error-capture arguments are malformed: an unknown flag, a flag missing its value, no `--`, or no command after it. Exit 2.
-
-**Fix.** Rerun as `gstack-error-capture [--deadline <s>] [--max-bytes <n>] [--pass-env NAME,...] [--copy-config <path>] [--cwd <dir>] [--approved] [--launch-check] -- <cmd> [args]`: flags before `--`, the command and its arguments after it.
-
-<a id="dx-capture-bad-deadline"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_BAD_DEADLINE)`
-
-**Meaning.** --deadline is not a positive number of seconds (at most 3600, up to 3 decimals). Exit 2.
-
-**Fix.** Rerun with `--deadline 20`.
-
-<a id="dx-capture-bad-max-bytes"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_BAD_MAX_BYTES)`
-
-**Meaning.** --max-bytes is not an integer from 1 to 1048576. Exit 2.
-
-**Fix.** Rerun with `--max-bytes 65536`.
-
-<a id="dx-capture-bad-pass-env"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_BAD_PASS_ENV)`
-
-**Meaning.** --pass-env names an invalid or unset variable, or one the containment owns (PATH, HOME, XDG_CONFIG_HOME, TERM, USERPROFILE). Exit 2.
-
-**Fix.** Rerun with `--pass-env NAME with NAME set in the calling environment`.
-
-<a id="dx-capture-bad-cwd"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_BAD_CWD)`
-
-**Meaning.** --cwd is not an existing directory. Exit 2.
-
-**Fix.** Rerun with `--cwd <existing directory> --approved`.
-
-<a id="dx-capture-approval-required"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_APPROVAL_REQUIRED)`
-
-**Meaning.** --pass-env, --copy-config or --cwd was given without --approved; they hand the target credentials or real files. Exit 3.
-
-**Fix.** Ask the user to approve the named variables, files or directory, then add --approved.
-
-<a id="dx-capture-config-refused"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_CONFIG_REFUSED)`
-
-**Meaning.** --copy-config names a missing file, a symlink, a non-regular file, a path outside HOME, a duplicate, or a file over 1 MiB. Exit 3.
-
-**Fix.** Rerun with `--copy-config <regular file under $HOME, no symlinks>`.
-
-<a id="dx-capture-not-found"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_NOT_FOUND)`
-
-**Meaning.** The command does not resolve to an executable file; the record carries launch "not_found" and nothing ran. Exit 1.
-
-**Fix.** Install the command or pass its absolute path after --.
-
-<a id="dx-capture-temp-dir"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_TEMP_DIR)`
-
-**Meaning.** The private 0700 containment directory under the gstack state root could not be created. Exit 1.
-
-**Fix.** Make $GSTACK_STATE_ROOT/error-capture a writable directory you own (not a symlink), then rerun.
-
-<a id="dx-capture-containment-unavailable"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_CONTAINMENT_UNAVAILABLE)`
-
-**Meaning.** Process-group or Windows job containment is unavailable on this platform; nothing ran. Exit 1.
-
-**Fix.** Run the capture on Linux, macOS or Windows with job objects available.
-
-<a id="dx-capture-supervisor-failed"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_SUPERVISOR_FAILED)`
-
-**Meaning.** The deadline supervisor failed before reporting a result. Exit 1.
-
-**Fix.** Rerun the same command once; if it repeats, run bin/gstack-qa-deadline --help to check the supervisor.
-
-<a id="dx-capture-interrupted"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_INTERRUPTED)`
-
-**Meaning.** The helper received SIGINT, SIGTERM or SIGHUP; the target group was killed and no record was printed. Exit 1.
-
-**Fix.** Rerun the same command without interrupting it.
-
-<a id="dx-capture-redaction-failed"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_REDACTION_FAILED)`
-
-**Meaning.** The finished record still matched a secret check, so nothing was printed. Exit 1.
-
-**Fix.** Do not rerun with more --pass-env; report the command name to the gstack maintainers.
-
-<a id="dx-capture-internal"></a>
-### `gstack-error-capture: ... (DX_CAPTURE_INTERNAL)`
-
-**Meaning.** Unexpected helper failure; the line names the error class and its first stack frame. Exit 1.
-
-**Fix.** Rerun once; if it repeats, report the printed frame to the gstack maintainers.
 
 ## Prose lint (gstack-prose-lint)
 
@@ -4533,7 +4376,7 @@ matching section in the crew guide.
 
 <a id="lane-conflict"></a>[`lane-conflict`](../crew/docs/troubleshooting.md#lane-conflict) · <a id="lane-ref-unavailable"></a>[`lane-ref-unavailable`](../crew/docs/troubleshooting.md#lane-ref-unavailable) · <a id="migration-collision"></a>[`migration-collision`](../crew/docs/troubleshooting.md#migration-collision) · <a id="model-family-conflict"></a>[`model-family-conflict`](../crew/docs/troubleshooting.md#model-family-conflict)
 
-<a id="office-hours-probe-refused"></a>[`office-hours-probe-refused`](../crew/docs/troubleshooting.md#office-hours-probe-refused) · <a id="outside-runner-unavailable"></a>[`outside-runner-unavailable`](../crew/docs/troubleshooting.md#outside-runner-unavailable) · <a id="overlay-wrong-answer"></a>[`overlay-wrong-answer`](../crew/docs/troubleshooting.md#overlay-wrong-answer) · <a id="owner-reply-required"></a>[`owner-reply-required`](../crew/docs/troubleshooting.md#owner-reply-required) · <a id="paid-case-several-owners"></a>[`paid-case-several-owners`](../crew/docs/troubleshooting.md#paid-case-several-owners) · <a id="pass-rates-unknown-flag"></a>[`pass-rates-unknown-flag`](../crew/docs/troubleshooting.md#pass-rates-unknown-flag) · <a id="phase-not-awaiting"></a>[`phase-not-awaiting`](../crew/docs/troubleshooting.md#phase-not-awaiting) · <a id="plan-amend-pending"></a>[`plan-amend-pending`](../crew/docs/troubleshooting.md#plan-amend-pending)
+<a id="outside-runner-unavailable"></a>[`outside-runner-unavailable`](../crew/docs/troubleshooting.md#outside-runner-unavailable) · <a id="overlay-wrong-answer"></a>[`overlay-wrong-answer`](../crew/docs/troubleshooting.md#overlay-wrong-answer) · <a id="owner-reply-required"></a>[`owner-reply-required`](../crew/docs/troubleshooting.md#owner-reply-required) · <a id="paid-case-several-owners"></a>[`paid-case-several-owners`](../crew/docs/troubleshooting.md#paid-case-several-owners) · <a id="pass-rates-unknown-flag"></a>[`pass-rates-unknown-flag`](../crew/docs/troubleshooting.md#pass-rates-unknown-flag) · <a id="phase-not-awaiting"></a>[`phase-not-awaiting`](../crew/docs/troubleshooting.md#phase-not-awaiting) · <a id="plan-amend-pending"></a>[`plan-amend-pending`](../crew/docs/troubleshooting.md#plan-amend-pending)
 
 <a id="plan-disclosures-missing"></a>[`plan-disclosures-missing`](../crew/docs/troubleshooting.md#plan-disclosures-missing) · <a id="plan-exempt-unknown"></a>[`plan-exempt-unknown`](../crew/docs/troubleshooting.md#plan-exempt-unknown) · <a id="plan-not-approved"></a>[`plan-not-approved`](../crew/docs/troubleshooting.md#plan-not-approved) · <a id="plan-record-missing"></a>[`plan-record-missing`](../crew/docs/troubleshooting.md#plan-record-missing) · <a id="plan-sections-invalid"></a>[`plan-sections-invalid`](../crew/docs/troubleshooting.md#plan-sections-invalid) · <a id="plan-store-unavailable"></a>[`plan-store-unavailable`](../crew/docs/troubleshooting.md#plan-store-unavailable) · <a id="plan-unresolved"></a>[`plan-unresolved`](../crew/docs/troubleshooting.md#plan-unresolved)
 

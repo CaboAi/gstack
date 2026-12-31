@@ -26,7 +26,7 @@ gstack/
 │   ├── gen-agents-digest.ts  # Generates the budget-capped instruction-tier digest (agents-digest/)
 │   ├── host-config.ts     # HostConfig interface + validator
 │   ├── host-config-export.ts  # Shell bridge for setup script
-│   ├── resolvers/   # Template resolver modules (preamble, preamble-hoist = the shared sections/preamble.md for tier 2+ skills, aside = the Aside driver contract + research, browse = $B fallback setup + command reference, sections = lazy loading, design, short-review = the review's five boundaries and finding criteria, design-craft = the motion table and the Persuade checks for /plan-design-review, review-dashboard / plan-gates / spec-review / review-scope, outside-voice = outside-voice primitives + the one failure policy, outside-voice-steps = second opinion / adversarial / plan and doc review, gbrain, etc.)
+│   ├── resolvers/   # Template resolver modules (preamble, preamble-hoist = the shared sections/preamble.md for tier 2+ skills, aside = the Aside driver contract + research, browse = $B fallback setup + command reference, sections = lazy loading, design, short-review = the review's five boundaries and finding criteria, design-craft = the motion table and the Persuade checks for /plan-design-review, review-dashboard / plan-gates / review-scope, outside-voice = outside-voice primitives + the one failure policy, gbrain, etc.)
 │   ├── lib/shard-engine.ts  # Shared shard engine for both test lanes: spawn, group kill, strict verdicts, per-shard sandbox, logs, duration seeds, flags
 │   ├── skill-check.ts     # Health dashboard
 │   ├── test-free-shards.ts  # Free-lane policy on the shard engine (GSTACK_FREE_JOBS, opt-in flaky retry)
@@ -51,7 +51,7 @@ gstack/
 ├── review/          # PR review skill (the review text itself is lib/short-review.ts)
 ├── deslop-shared-libs/ # Recommendations-only audit for worthwhile shared-code extractions
 ├── write-skill/     # /write-skill skill (edit ladder, levels, gstack-skill-bill, full diet in references/diet.md)
-├── test-audit/      # Report-first sweep for low-value tests (test value bar, audit mode)
+├── test-audit/      # /test-audit skill (tests that prove nothing or repeat another one)
 ├── digital-twin/    # Opt-in headless E2E digital twins + deferred references/ (bin/gstack-e2e-receipt)
 ├── ci-audit/        # Opt-in CI & GitHub Actions speed, critical-path, and cost/hygiene audit skill (bin/gstack-ci-audit)
 ├── port/            # Opt-in incremental migration & rewrite orchestration skill (bin/gstack-port)
@@ -65,18 +65,18 @@ gstack/
 ├── ubicloud/        # /ubicloud skill (ephemeral Ubicloud VMs: TTL + reaper, quota preflight, watchdog, verify; bin/gstack-ubi)
 ├── canary/          # /canary skill (post-deploy monitoring loop)
 ├── codex/           # /codex skill (multi-AI second opinion via OpenAI Codex CLI)
-├── land-and-deploy/ # /land-and-deploy skill (merge → deploy → canary verify)
-├── modernize/       # /modernize skill (aging PR → MODERNIZE / REWORK / CLOSE disposition, range-diff proof, pinned-lease push)
-├── office-hours/    # /office-hours skill (YC Office Hours — startup diagnostic + builder brainstorm)
-├── build-check/     # /build-check skill (build-and-verify loop over bin/gstack-checks + lib/checks.ts; tests come from lib/pregate)
-├── spec/            # /spec skill (five-phase spec → GitHub issue, optional agent spawn, /gstack-ship auto-closes)
+├── land-and-deploy/ # /land-and-deploy skill (merge → release → use it live, twice)
+├── modernize/       # /modernize skill (is an old PR still worth landing: update, redo or close)
+├── office-hours/    # /office-hours skill (YC Office Hours: what an idea stands or falls on)
+├── build-check/     # /build-check skill (runs CI's pull request jobs here and fixes what is red; `quick` uses bin/gstack-checks + lib/checks.ts)
+├── spec/            # /spec skill (an issue that's right to build as written; optional agent, /gstack-ship closes it)
 ├── retro/           # Retrospective skill (includes /retro global cross-project mode)
-├── careful/         # /careful skill; bin/check-careful.sh (PreToolUse destructive-command hook) + bin/hook-extract.sh (shared hook helpers: payload extraction, deny JSON, gstack_hook_state_root)
+├── careful/         # /careful skill; bin/check-careful.sh (PreToolUse destructive-command hook; --wipes-only for the every-session default) + bin/careful-session.sh (every check for this session, in Codex and subagents too) + bin/shell-words.awk (cuts a command into the words it checks) + bin/hook-extract.sh (shared hook helpers: payload extraction, deny JSON, gstack_hook_state_root)
 ├── freeze/          # /freeze skill; bin/check-freeze.sh (PreToolUse edit-boundary hook; sources careful/bin/hook-extract.sh, fails closed)
 ├── guard/, unfreeze/  # /guard (careful + freeze in one), /unfreeze
 ├── gstack-upgrade/  # /gstack-upgrade skill + migrations/ (run after ./setup during an upgrade)
 ├── bin/             # CLI utilities (gstack-render.ts = render a local HTML file through Aside or the engine, gstack-design-md.ts = open DESIGN.md check/convert/tokens/mark; gstack-design-lint = the free deterministic design lint over HTML/CSS/components, --render measures in the browser, --scope app measures one app section's spacing (docs/design-lint.md); gstack-design-measure.ts = weighted website (site), offline image (image, grid, crop, pick), and specimen/DESIGN.md fidelity verification (check) used by /design-taste, /design-consultation, and /design-shotgun; gstack-repo-mode, gstack-slug, gstack-config, gstack-wtree, gstack-evidence, gstack-issue-guard, gstack-relink, gstack-memorable, etc.)
-├── document-release/ # /document-release skill (every-ship pre-verification audit; standalone doc updates + Diataxis coverage map)
+├── document-release/ # /document-release skill (corrects the docs a branch or release made false)
 ├── document-generate/ # /document-generate skill (Diataxis doc generator: tutorial/how-to/reference/explanation)
 ├── design-consultation/ # /design-consultation skill (design system from scratch)
 ├── design-shotgun/  # /design-shotgun skill (visual design exploration; sections/live-variants.md = live mode, working coded versions on one page; assets/variant-switcher.js = the dev-only switcher it copies in)

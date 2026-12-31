@@ -152,8 +152,8 @@ describe('tier lane skip (B5)', () => {
   });
 
   test('census files whose computed names hold only other-tier cases never take a runner (2026-10-03 census)', () => {
-    const lanes = { gate: ['test/skill-e2e-plan-decision-classification.test.ts', 'test/skill-e2e-plan-devex-peer-comparison-classification.test.ts',
-      'test/skill-routing-e2e.test.ts'], periodic: ['test/skill-e2e-coverage-audit.test.ts', 'test/skill-e2e-test-value.test.ts'] };
+    const lanes = { gate: ['test/skill-e2e-plan-decision-classification.test.ts',
+      'test/skill-routing-e2e.test.ts'], periodic: ['test/skill-e2e-test-value.test.ts'] };
     for (const [tier, files] of Object.entries(lanes) as Array<['gate' | 'periodic', string[]]>) {
       const { selected, excluded } = selectPaidTestFiles(collectPaidTestFiles(), tier, ROOT);
       for (const hollow of files) {
@@ -236,7 +236,7 @@ describe('PR-lane shard wall (I5)', () => {
 
   test('no planned gate shard has a recorded wall over 600 s (committed seed and the last gate census)', () => {
     const keys = gateKeys();
-    expect(keys.length).toBeGreaterThan(30);
+    expect(keys.length).toBeGreaterThan(20);
     expect(shardDurationViolations(keys, loadPaidTestDurations(ROOT, 'gate'))).toEqual([]);
     expect(shardDurationViolations(keys, census)).toEqual([]);
   });
@@ -247,7 +247,7 @@ describe('PR-lane shard wall (I5)', () => {
     expect(shardDurationViolations(['test/a.test.ts#x~t2'], { 'test/a.test.ts#x': 612_000 })).toEqual(['test/a.test.ts#x~t2: recorded 612s > 600s']);
     expect(CASE_SHARDED_FILES).toContain('test/skill-e2e-deploy.test.ts');
     expect(gateKeys().filter(key => shardFile(key) === 'test/skill-e2e-deploy.test.ts').sort()).toEqual([
-      'benchmark-workflow', 'canary-workflow', 'land-and-deploy-first-run', 'land-and-deploy-review-gate', 'land-and-deploy-workflow', 'setup-deploy-workflow',
+      'benchmark-workflow', 'canary-workflow', 'setup-deploy-workflow',
     ].map(id => `test/skill-e2e-deploy.test.ts#${id}`));
   });
 });
@@ -285,7 +285,7 @@ describe('case-sharded files', () => {
     const pattern = new RegExp(caseTestNamePattern(['plan-design-review-plan-mode']));
     expect(pattern.test('Plan Design Review E2E plan-design-review-plan-mode')).toBe(true);
     expect(pattern.test('Plan Design Review E2E plan-design-review-plan-mode-smoke')).toBe(false);
-    expect(new RegExp(caseTestNamePattern(['plan-review-report'])).test('Plan Review Report E2E /plan-eng-review writes GSTACK REVIEW REPORT to plan file')).toBe(true);
+    expect(new RegExp(caseTestNamePattern(['auq-format-gate'])).test(`AskUserQuestion format compliance (gate) ${CASE_TEST_NAMES['auq-format-gate']}`)).toBe(true);
     const key = 'test/skill-e2e-plan.test.ts#plan-ceo-review';
     expect(shardSlug([key])).toBe('skill-e2e-plan--plan-ceo-review');
     expect(shardSlug([key])).not.toBe(shardSlug(['test/skill-e2e-plan.test.ts#plan-eng-review']));
@@ -776,7 +776,7 @@ console.log("Ran 1 tests across 1 files. [1ms]"); process.exit(${fail ? 1 : 0});
       { name: 'plain helper', classname: '', outcome: 'skipped', timeMs: 0 },
     ]);
     expect(caseIdForTestName('review-sql-injection')).toBe('review-sql-injection');
-    expect(caseIdForTestName(CASE_TEST_NAMES['plan-review-report']!)).toBe('plan-review-report');
+    expect(caseIdForTestName(CASE_TEST_NAMES['auq-format-gate']!)).toBe('auq-format-gate');
     expect(caseIdForTestName('plain helper')).toBeNull();
   });
 
@@ -800,10 +800,9 @@ console.log("Ran 1 tests across 1 files. [1ms]"); process.exit(${fail ? 1 : 0});
     }
     expect(unresolved).toEqual([]);
     expect(caseSelection('plan-mode-no-op')).toEqual({ file: 'test/skill-e2e-plan-mode-no-op.test.ts', mode: 'file', reason: 'the whole file (it registers no other case)' });
-    expect(caseSelection('plan-eng-multi-finding-batching').file).toBe('test/skill-e2e-plan-eng-multi-finding-batching.test.ts');
     expect(caseSelection('review-sql-injection')).toMatchObject({ file: 'test/skill-e2e-review.test.ts', mode: 'name' });
-    // A single-case file runs whole even when a session option carries the case id (testName: 'office-hours-section-loading').
-    expect(caseSelection('office-hours-section-loading')).toMatchObject({ file: 'test/skill-e2e-office-hours-section-loading.test.ts', mode: 'file' });
+    // A single-case file runs whole even when a session option carries the case id (testName: 'office-hours-brain-writeback').
+    expect(caseSelection('office-hours-brain-writeback')).toMatchObject({ file: 'test/skill-e2e-office-hours-brain-writeback.test.ts', mode: 'file' });
     // The report's after-a-repair command selects exactly one case: --case when it resolves, else that shard's file.
     expect(afterRepairCommand('gate', 'plan-mode-no-op', 'test/skill-e2e-plan-mode-no-op.test.ts')).toBe('bun run scripts/test-paid-shards.ts --tier gate --case plan-mode-no-op');
     expect(afterRepairCommand('periodic', 'carve-section-loading', 'test/carve-section-loading-qa.test.ts')).toBe('EVALS=1 EVALS_TIER=periodic bun test test/carve-section-loading-qa.test.ts');

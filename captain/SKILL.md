@@ -23,6 +23,12 @@ allowed-tools:
 
 One agent, the Captain, starts workers and answers to one person, the owner. Each worker has its own thread and branch. `/crew` is the same skill. Read only this page. When two rules pull apart, the earlier one wins.
 
+**Not on Capy** (no `tools.capy`)? Run this now, and follow what it prints instead of "Start a worker":
+
+```bash
+~/.claude/skills/gstack/crew/bin/gstack-crew captain
+```
+
 **Before the first worker,** ask the owner two things and write the answers, with the date and their words, in `CREW.md`:
 
 - What may the crew spend in a day, in dollars? No answer, no workers.
@@ -36,7 +42,7 @@ Then copy rules 1, 4, 5 and 6 into `CREW.md` with the repository, the base branc
 
 2. **Finish before you start.** With more than 10 finished changes waiting to land, start nothing new. Exceptions: the owner's own systems, a stuck release and data at risk: add `exception: "<why it can't wait>"` after `worker` in the last line of the program.
 
-3. **The daily limit comes first, and the number of workers follows from it.** What's left of today's money, divided by what a worker usually costs, is how many can run. Start every worker with the program below, never any other way. Past some number, workers mostly retest each other's changes; then land what waits instead.
+3. **The daily limit comes first, and the number of workers follows from it.** What's left of today's money, divided by what a worker usually costs, is how many can run. Start every worker with the program below, never any other way.
 
 4. **Fix what hits a real user.** Before you open a bug, write down who hit it and what it cost them. If nobody did, note it in one line and move on. Upkeep work gets a number to reach and an end, or it isn't started.
 
@@ -46,11 +52,11 @@ Then copy rules 1, 4, 5 and 6 into `CREW.md` with the repository, the base branc
 
 7. **Rules fit on one page.** A new rule replaces an old one. Save shared rules at most once a day, because every thread reads them again after each save.
 
-8. **One coordinator, few managers.** One Captain per goal, and workers don't run workers. A worker writes to the Captain with a decision it needs, a blocker or its result, and nothing else. The Captain brings the owner only what the owner alone can decide: what's on the table, your pick, what it costs and how to undo it. Never archive a thread that still has an open pull request.
+8. **One coordinator, few managers.** One Captain per goal, and workers don't run workers. A worker writes to the Captain with a decision it needs, a blocker or its result, and nothing else. The Captain brings the owner only what the owner alone can decide: what's on the table, your pick, what it costs and how to undo it. Ask early, in your message, and go on with everything the answer doesn't touch: a question box would hold all of it up until the owner is back. Never archive a thread that still has an open pull request.
 
 ## Start a worker
 
-Keep `daily-limit.json` in your Captain Drive: `{"limit_usd": <the owner's number>, "worker_usd": <what one worker usually costs>}`. Only the owner changes `limit_usd`; you keep `worker_usd` at what your last workers really cost. If the crew already spent money before today, add `"total": <that amount at list price>`, or all of it counts as today's. Fill in the first two lines and run this with `execute`:
+Keep `daily-limit.json` in your Captain Drive: `{"limit_usd": <the owner's number>, "worker_usd": <what one worker usually costs>}`. Only the owner changes `limit_usd`; you keep `worker_usd` at what your last workers really cost. If the crew already spent money before today, add `"total": <that amount at list price>`, or all of it counts as today's. If something of yours already notes each crew's total before the day starts, name that file in `"meter"`: `{"base_at": <time>, "base": {"<your code>": <total>}}`. Fill in the first two lines and run this with `execute`:
 
 ```js
 const DIR = "<your Captain Drive>", GSTACK = "<the gstack checkout this page is in>";

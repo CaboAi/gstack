@@ -2,8 +2,8 @@
 
 gstack's browser surface in one document. Every skill that opens a web page —
 `/browse`, `/canary`, `/benchmark`,
-`/scrape`, `/devex-review`, and the third-party web actions inside `/gstack-ship`,
-`/spec`, `/land-and-deploy`, `/setup-deploy`, and `/office-hours` — drives the
+`/scrape`, and the third-party web actions inside `/gstack-ship`
+and `/setup-deploy` — drives the
 [Aside](https://aside.com) AI browser first (macOS 15+). It is your real
 browser: real cookies, real logged-in accounts, your actual tabs. The agent
 works in tabs it opens for itself and closes when it is done, and never touches
@@ -101,13 +101,12 @@ navigation.
 | `/canary` | One `aside repl` script per page per cycle: console errors, `performance` entries, screenshots against the pre-deploy baseline. |
 | `/benchmark` | Navigation and resource timings read from the page's own `performance` entries on a real load. |
 | `/scrape` | Prototype the extraction with `aside repl`, hand back the table, list, or prices as structured data. Read-only. |
-| `/devex-review` | Walk the real onboarding flow and time it, carrying the cookbook inline. |
-| `/gstack-ship`, `/spec`, `/land-and-deploy`, `/setup-deploy`, `/office-hours` | Third-party web actions (vendor dashboards, API keys, webhooks) offered as an Aside drive across your real sessions, with the one-question consent gate for anything mutating. |
-| `/plan-ceo-review`, `/plan-eng-review`, `/plan-devex-review`, `/design-consultation`, `/review`, `/office-hours` | Web research runs through `aside exec` in your real browser (`{{ASIDE_RESEARCH}}`), one read-only request per question, answers treated as untrusted content. No Aside → the same queries go to the host's WebSearch tool; no WebSearch either → "Search unavailable" once and the skill proceeds on in-distribution knowledge. |
+| `/gstack-ship`, `/setup-deploy` | Third-party web actions (vendor dashboards, API keys, webhooks) offered as an Aside drive across your real sessions, with the one-question consent gate for anything mutating. |
+| `/design-consultation`, `/review` | Web research runs through `aside exec` in your real browser (`{{ASIDE_RESEARCH}}`), one read-only request per question, answers treated as untrusted content. No Aside → the same queries go to the host's WebSearch tool; no WebSearch either → "Search unavailable" once and the skill proceeds on in-distribution knowledge. |
 
 ### Local-HTML rendering
 
-`/make-pdf`, `/diagram`, `/design-html` previews, and `/office-hours` sketches
+`/make-pdf`, `/diagram` and `/design-html` previews
 generate HTML on disk and need a browser to print or rasterize it. That browser
 is Aside, through two thin wrappers:
 
@@ -174,7 +173,7 @@ target; on a real site every HEAD request would carry the user's cookies, so
 links print as `LINK ?` unfetched), performance, PDF, element screenshot,
 `aside exec` research — live in `generateAsideCookbook()` in
 [`scripts/resolvers/aside.ts`](scripts/resolvers/aside.ts) and render as
-`{{ASIDE_COOKBOOK}}` into `/browse` and `/devex-review` (read the generated
+`{{ASIDE_COOKBOOK}}` into `/browse` (read the generated
 [browse/SKILL.md](browse/SKILL.md) for the current copy). Every script there
 was executed against Aside CLI 1.26 before it was written down; edit the
 resolver, never a rendered copy.
@@ -926,8 +925,8 @@ of killing it. `browse profiles` lists the profiles; `browse profiles prune
 ### Aside and third-party drives (v1.72.0.0+)
 
 For third-party website moments (registering an API key, configuring a vendor
-dashboard), the workflow skills (`/gstack-ship`, `/spec`, `/office-hours`,
-`/land-and-deploy`, `/setup-deploy`) recommend the Aside AI browser when it's
+dashboard), the workflow skills (`/gstack-ship`,
+`/setup-deploy`) recommend the Aside AI browser when it's
 installed — it acts across your real logged-in sessions — with `$B` headed
 mode + handoff as the universal fallback. Consent is per-task and explicit;
 gstack never installs Aside for you, and a detected binary is never treated
@@ -1055,7 +1054,7 @@ where it came from, with credentials redacted.
   silently reuse a daemon that routes differently. The refusal prints the
   daemon's settings and this session's. Fix: run `browse stop` to restart the
   daemon with this session's settings (stop works whatever the proxy settings
-  are), or match the daemon: unset the variable that differs, or on Linux set
+  are), or match the daemon: unset the variables the refusal names, or on Linux set
   `BROWSE_PROXY_URL=direct` when the running daemon has no proxy (on macOS and
   Windows that opt-out is itself part of the daemon settings, so it only
   matches a daemon started with it).
@@ -1244,7 +1243,18 @@ bin/gstack-extension    # opens chrome://extensions, copies path to clipboard
 
 Or do it manually: `chrome://extensions` → toggle Developer mode → Load
 unpacked → navigate to `~/.claude/skills/gstack/extension` → pin the
-extension → enter the port from `$B status`.
+extension. Then connect it:
+
+```bash
+~/.claude/skills/gstack/bin/gstack-extension key    # in your project's folder: copies PORT:KEY
+```
+
+Click "enter key" at the bottom right of the side panel and paste.
+You do this once: the panel finds the browse server again after a restart. For
+another project's browse server, type only its port there. If the key got into
+other hands, the same command with `key --new` makes a new one and the old one
+stops working. The browser that gstack opens itself (`$B connect`) connects
+without this.
 
 v1.63 pinned the extension identity via the manifest `key` field, so existing
 unpacked installs get a new extension ID and panel-local state (saved port)
@@ -1353,7 +1363,7 @@ SSE endpoints (`/activity/stream`, `/inspector/events`) accept the Bearer
 token OR a 30-minute HttpOnly `gstack_sse` cookie minted via
 `POST /sse-session`. The `?token=<ROOT>` query-param auth is no longer
 supported. This is what lets the Chrome extension subscribe to the activity
-feed without putting the root token in extension storage.
+feed without putting the root token in a URL.
 
 ### PTY session cookie
 
@@ -1362,18 +1372,17 @@ The Terminal pane uses a separate session cookie, `gstack_pty`, minted via
 PTY, can't dispatch arbitrary `/command` calls. `/health` endpoint MUST NOT
 surface this token.
 
-### Extension token bootstrap (v1.63+)
+### How the side panel gets the key
 
 `GET /health` is liveness/status only — it never carries a token, in any
-mode. The Side Panel extension bootstraps the root token via
-`POST /extension-token` on the local listener. The server releases the
-token only when the caller's Origin is exactly
-`chrome-extension://<GSTACK_EXTENSION_ID>` — the `key` field in
-`extension/manifest.json` pins the extension ID (`GSTACK_EXTENSION_ID` in
-`browse/src/server.ts`; derivation reproducible via
-`bun browse/scripts/extension-id.ts`) — AND the parsed Host hostname is
-loopback. Anything else gets a detail-free 403. The endpoint is never
-added to `TUNNEL_PATHS`, so the tunnel surface 404s it by default-deny.
+mode, and no other route hands out the root token. The daemon gives it to the
+extension through the browser it started (`connectExtension` in
+`browse/src/browser-manager.ts`), into session storage that web pages and
+content scripts can't read. Only an extension with gstack's id is told: the
+`key` field in `extension/manifest.json` pins it (`GSTACK_EXTENSION_ID` in
+`browse/src/extension-id.ts`; reproduce with `bun browse/scripts/extension-id.ts`).
+In your own Chrome you paste it once per server start, see
+[Manual install](#manual-install-for-your-regular-chrome).
 
 ### Token registry
 
@@ -1663,7 +1672,8 @@ automatically, opt in with `BROWSE_PERSIST_STATE=1` in the daemon's
 environment: the headless daemon snapshots cookies + per-tab
 URL/localStorage/sessionStorage to `<stateDir>/session-state.json` (0600,
 atomic writes) every 30 seconds and at clean shutdown, then restores it off
-the boot path on the next launch. Default OFF — cookies on disk are a real
+the boot path on the next launch. Commands that arrive meanwhile wait for the
+saved tabs, for up to 20 seconds. Default OFF — cookies on disk are a real
 cost, so the user opts in. Headless only (headed mode's persistent Chromium
 profile already owns its state). Loaded HTML and tab ownership are never
 persisted, cookies for localhost, `.internal`, loopback IP literals

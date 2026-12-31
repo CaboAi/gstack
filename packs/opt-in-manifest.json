@@ -10,6 +10,8 @@
     "plan-eng-review",
     "review",
     "ship",
+    "captain",
+    "benchmark",
     "careful",
     "freeze",
     "unfreeze"
@@ -66,12 +68,10 @@
       ]
     },
     "ops": {
-      "description": "Operational telemetry, retros, benchmarks, context save/restore, crew coordination, and cloud runners.",
-      "count": 13,
+      "description": "Operational telemetry, retros, model benchmarks, context save/restore, and cloud runners.",
+      "count": 11,
       "skills": [
-        "benchmark",
         "benchmark-models",
-        "captain",
         "ci-audit",
         "complexity-killer",
         "context-restore",
@@ -116,14 +116,6 @@
   },
   "skills": [
     {
-      "name": "benchmark",
-      "dir": "benchmark",
-      "pack": "ops",
-      "description": "Web performance regression detection. Use for: web performance benchmark, check page speed. (gstack)",
-      "path": "benchmark/SKILL.md",
-      "template_path": "benchmark/SKILL.md.tmpl"
-    },
-    {
       "name": "benchmark-models",
       "dir": "benchmark-models",
       "pack": "ops",
@@ -143,7 +135,7 @@
       "name": "build-check",
       "dir": "build-check",
       "pack": "release",
-      "description": "Use when coding: run the checks and tests /gstack-ship picks until green. Use for: run the checks, make the tests pass, make it green. (gstack)",
+      "description": "Use when coding: run every check CI runs on a pull request, here, until green. Use for: run the checks, make the tests pass, make it green. (gstack)",
       "path": "build-check/SKILL.md",
       "template_path": "build-check/SKILL.md.tmpl"
     },
@@ -154,14 +146,6 @@
       "description": "Post-deploy canary monitoring. Use for: monitor after deploy, canary check. (gstack)",
       "path": "canary/SKILL.md",
       "template_path": "canary/SKILL.md.tmpl"
-    },
-    {
-      "name": "captain",
-      "dir": "captain",
-      "pack": "ops",
-      "description": "Run a crew of coding agents (/crew): one Captain starts workers under a daily spending limit, and each worker lands its own change. (gstack)",
-      "path": "captain/SKILL.md",
-      "template_path": "captain/SKILL.md.tmpl"
     },
     {
       "name": "ci-audit",
@@ -263,7 +247,7 @@
       "name": "devex-review",
       "dir": "devex-review",
       "pack": "dev-tools",
-      "description": "Live developer experience audit. Use for: live dx audit, test developer experience. (gstack)",
+      "description": "Follows a tool's docs as a newcomer in an empty folder and reports what breaks. Use for: live dx audit, test developer experience. (gstack)",
       "path": "devex-review/SKILL.md",
       "template_path": "devex-review/SKILL.md.tmpl"
     },
@@ -295,7 +279,7 @@
       "name": "document-release",
       "dir": "document-release",
       "pack": "release",
-      "description": "Release documentation audit. Use for: update docs after ship, document what changed. (gstack)",
+      "description": "Makes a project's docs true again after a change or a whole release: goes commit by commit, finds each sentence the code made false, and corrects it. (gstack)",
       "path": "document-release/SKILL.md",
       "template_path": "document-release/SKILL.md.tmpl"
     },
@@ -327,7 +311,7 @@
       "name": "health",
       "dir": "health",
       "pack": "ops",
-      "description": "Code quality dashboard: wraps typecheck, lint, tests, and dead-code checks into a weighted 0-10 score over time. Use for: code health check. (gstack)",
+      "description": "Code quality dashboard: runs the project's type, lint, test and dead-code checks, finds what they leave out, and gives a 0-10 score over time. (gstack)",
       "path": "health/SKILL.md",
       "template_path": "health/SKILL.md.tmpl"
     },
@@ -375,7 +359,7 @@
       "name": "land-and-deploy",
       "dir": "land-and-deploy",
       "pack": "release",
-      "description": "Land and deploy workflow. Use for: merge and deploy, land the pr, ship to production. (gstack)",
+      "description": "Merge a pull request once its checks pass, release it, and use what changed on the live site, now and ten minutes later. Use for: merge and deploy. (gstack)",
       "path": "land-and-deploy/SKILL.md",
       "template_path": "land-and-deploy/SKILL.md.tmpl"
     },
@@ -383,7 +367,7 @@
       "name": "landing-report",
       "dir": "landing-report",
       "pack": "release",
-      "description": "Read-only queue dashboard for workspace-aware ship. Use for: landing report, version queue, ship queue. (gstack)",
+      "description": "Shows who has claimed which version number: open pull requests, your other checkouts and tags, what collides, and which is free. Use for: landing... (gstack)",
       "path": "landing-report/SKILL.md",
       "template_path": "landing-report/SKILL.md.tmpl"
     },
@@ -415,7 +399,7 @@
       "name": "modernize",
       "dir": "modernize",
       "pack": "release",
-      "description": "Bring an aging PR onto its current base and decide: MODERNIZE, REWORK or CLOSE. Use for: modernize this pr, rebase this old pr. (gstack)",
+      "description": "Is an old pull request still worth landing? Use for: modernize this pr, rebase this old pr. (gstack)",
       "path": "modernize/SKILL.md",
       "template_path": "modernize/SKILL.md.tmpl"
     },
@@ -447,7 +431,7 @@
       "name": "plan-devex-review",
       "dir": "plan-devex-review",
       "pack": "dev-tools",
-      "description": "Interactive developer experience plan review. Use for: developer experience review, dx plan review. (gstack)",
+      "description": "Fixes a plan so that developers can use the result: API, CLI, SDK, docs. Use for: developer experience review, dx plan review. (gstack)",
       "path": "plan-devex-review/SKILL.md",
       "template_path": "plan-devex-review/SKILL.md.tmpl"
     },
@@ -471,7 +455,7 @@
       "name": "retro",
       "dir": "retro",
       "pack": "ops",
-      "description": "Weekly engineering retrospective. Use for: weekly retro, what did we ship. (gstack)",
+      "description": "Retrospective from the repository: what users got and still have, who did what, how it compares with the period before, and what to change. (gstack)",
       "path": "retro/SKILL.md",
       "template_path": "retro/SKILL.md.tmpl"
     },
@@ -527,7 +511,7 @@
       "name": "spec",
       "dir": "spec",
       "pack": "dev-tools",
-      "description": "Turn vague intent into a precise, executable spec in five phases. Use for: spec this out, file an issue, write up a ticket. (gstack)",
+      "description": "Write an issue that's true, clear and right to build exactly as written. Use for: spec this out, file an issue, write up a ticket. (gstack)",
       "path": "spec/SKILL.md",
       "template_path": "spec/SKILL.md.tmpl"
     },
@@ -543,7 +527,7 @@
       "name": "test-audit",
       "dir": "test-audit",
       "pack": "dev-tools",
-      "description": "Find low-value or duplicate tests and the test-only code they keep alive. Report-only unless you approve a batch. Use for: audit the test suite. (gstack)",
+      "description": "Find tests that prove nothing or only repeat another one, and code that only tests still use. Use for: audit the test suite, find low-value tests. (gstack)",
       "path": "test-audit/SKILL.md",
       "template_path": "test-audit/SKILL.md.tmpl"
     },

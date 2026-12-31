@@ -83,7 +83,7 @@ CONFIG_HEADER='# gstack configuration — edit freely, changes take effect on ne
 #
 # ─── Updates ─────────────────────────────────────────────────────────
 # auto_upgrade: false       # true = silently upgrade on session start
-# update_check: true        # false = suppress version check notifications
+# update_check: true        # false = no update reminders; /gstack-upgrade still checks
 # update_channel: auto      # auto   = stable when team_mode is true, else main
 #                           # stable = the weekly tagged release (refs/heads/stable)
 #                           # main   = every merge to main (docs/releases.md)
@@ -92,7 +92,7 @@ CONFIG_HEADER='# gstack configuration — edit freely, changes take effect on ne
 # skill_prefix: false       # true = namespace skills as /gstack-review, /gstack-spec
 #                           # false = short names /review, /spec
 # skill_packs: core         # comma-separated skill packs to install (packs/skill-packs.json):
-#                           # core (default 9 skills), design, ios, browser, release, ops,
+#                           # core (default 11 skills), design, ios, browser, release, ops,
 #                           # dev-tools, gbrain, or full (all skills).
 # skill_includes:           # comma-separated individual opt-in skills on top of skill_packs
 # disabled_skills:          # comma-separated skills to leave unregistered,
@@ -168,6 +168,15 @@ CONFIG_HEADER='# gstack configuration — edit freely, changes take effect on ne
 #                           #         live registration (persistent opt-out;
 #                           #         --no-team stays a one-shot teardown, #2677)
 #
+# destructive_guard: wipes  # wipes | on | off - the destructive-command check in every
+#                           # Claude Code and Codex session.
+#                           #   wipes - (default) asks nothing; refuses only a wipe of a disk,
+#                           #           the home folder, or a system or personal folder
+#                           #   on    - every /careful check: rm -rf, DROP TABLE, force-push
+#                           #           and the like ask first
+#                           #   off   - no check
+#                           # /careful and /guard run every check in their own session.
+#
 # ─── Plan-tune hooks ─────────────────────────────────────────────────
 # plan_tune_hooks: prompt   # Controls whether ./setup installs the plan-tune
 #                           #   Claude Code hooks (PostToolUse capture +
@@ -222,8 +231,7 @@ CONFIG_HEADER='# gstack configuration — edit freely, changes take effect on ne
 # codex_effort:             # Codex reasoning effort for outside reviews and /codex:
 #                           #   minimal | low | medium | high | xhigh | max | ultra.
 #                           #   Absent = every gate keeps its effort. GSTACK_CODEX_EFFORT
-#                           #   overrides it per run, /codex --effort per request;
-#                           #   /spec keeps medium (120 s budget).
+#                           #   overrides it per run, /codex --effort per request.
 # persistent_guard: on      # on | off. Emit a one-line safety notice at skill start
 #                           #   when an interactive Codex session runs in Persistent mode.
 # Docs: docs/model-policy.md
@@ -245,7 +253,7 @@ CONFIG_HEADER='# gstack configuration — edit freely, changes take effect on ne
 #                           #   consent_missing) and start no CLI and make no API call;
 #                           #   /review, /gstack-ship, /autoplan keep native passes; plan and
 #                           #   document reviews skip the extra step. Covers design
-#                           #   review, /gstack-ship design-lite, office hours and /spec.
+#                           #   review and /gstack-ship design-lite.
 #                           #   /codex and /claude-code still run when you ask by name.
 #                           #   An unreadable config counts as disabled.
 #                           #   Invalid values preserve the old value.
@@ -273,8 +281,8 @@ CONFIG_HEADER='# gstack configuration — edit freely, changes take effect on ne
 # skip_eng_review: false    # true = skip eng review gate in /gstack-ship (not recommended)
 #
 # ─── Browser extension ───────────────────────────────────────────────
-# browse_extension_id:      # Chrome extension ID the browse daemon trusts for
-#                           #   /extension-token and the terminal-agent /ws
+# browse_extension_id:      # Chrome extension ID the browse daemon connects to
+#                           #   and the terminal-agent /ws accepts
 #                           #   (32 letters a-p). Empty = the published gstack
 #                           #   extension. Set it only for a fork or a
 #                           #   self-built extension; no environment variable
@@ -336,7 +344,7 @@ lookup_default() {
     update_check) echo "true" ;;
     update_channel) echo "auto" ;; # auto | stable | main — bin/gstack-update-channel.sh resolves auto (docs/releases.md)
     skill_prefix) echo "false" ;;
-    skill_packs) echo "core" ;; # packs/skill-packs.json names: core (default 9 skills), design, ios, browser, release, ops, dev-tools, gbrain, full
+    skill_packs) echo "core" ;; # packs/skill-packs.json names: core (default 11 skills), design, ios, browser, release, ops, dev-tools, gbrain, full
     skill_includes) echo "" ;; # comma-separated extra opt-in skills on top of skill_packs
     explain_level) echo "default" ;;
     plan_mode_preamble) echo "on" ;; # on | off — off drops the plan-mode preamble on the next ./setup (#3168)
@@ -356,7 +364,7 @@ lookup_default() {
     timeline_stop_hook) echo "yes" ;; # yes | no — controls ./setup timeline Stop hook registration (#2677)
     skill_routing) bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$(dirname "$0")/gstack-skill-route" --default skill_routing ;; # on | off — the skill-routing UserPromptSubmit hook; default: SWITCH_DEFAULT in lib/skill-route.ts (docs/skill-routing-and-contracts.md)
     skill_contracts) bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$(dirname "$0")/gstack-skill-route" --default skill_contracts ;; # on | off — the skill-contract Stop hook; default: SWITCH_DEFAULT in lib/skill-route.ts (docs/skill-routing-and-contracts.md)
-    destructive_guard) bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$(dirname "$0")/gstack-skill-route" --default destructive_guard ;; # on | off — the destructive-command check (PreToolUse on Bash and PowerShell, /careful's check in every session); default: SWITCH_DEFAULT in lib/skill-route.ts (docs/skill-routing-and-contracts.md)
+    destructive_guard) bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$(dirname "$0")/gstack-skill-route" --default destructive_guard ;; # wipes | on | off — the destructive-command check in every session (PreToolUse on Bash and PowerShell): refuse only wipes, run every /careful check, or nothing; default: SWITCH_DEFAULT in lib/skill-route.ts (docs/skill-routing-and-contracts.md)
     ceo_review_gate) bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$(dirname "$0")/gstack-skill-route" --default ceo_review_gate ;; # on | off — the /plan-ceo-review enforcement hooks; default: SWITCH_DEFAULT in lib/skill-route.ts (docs/skill-gates.md)
 
     redact_repo_visibility) echo "" ;; # empty → fall through to gh/glab detection
@@ -692,6 +700,20 @@ transcript_marker_sync() {
   base="${mode%+repos}"
   if [ -n "$list" ] && [ "$base" != "off" ]; then _cfg_put transcript_ingest_mode "$base+repos"
   else _cfg_put transcript_ingest_mode "$base"; fi
+}
+
+# telemetry_saved — on, off or unset: what the saved setting (merged over the roots) means.
+telemetry_saved() {
+  case "$(read_config_value telemetry)" in anonymous|community) echo on ;; '') echo unset ;; *) echo off ;; esac
+}
+
+# telemetry_clear — delete the usage counts that weren't sent yet. A failure is
+# one line from gstack-telemetry-sync and never stops the setting being saved.
+telemetry_clear() {
+  local sync
+  sync="$(dirname "$0")/gstack-telemetry-sync"
+  if [ -x "$sync" ]; then "$sync" --clear || true
+  elif [ -e "$STATE_DIR/analytics/skill-usage.jsonl" ]; then echo "gstack: couldn't delete the usage counts that weren't sent yet: $sync is missing." >&2; fi
 }
 
 _STATE_DOC="https://github.com/garrytan/gstack/blob/main/docs/state-root.md"
@@ -1233,6 +1255,13 @@ $_gstack_legacy_root"
       echo "Warning: timeline_stop_hook '$VALUE' not recognized. Valid values: yes, no. Using yes." >&2
       VALUE="yes"
     fi
+    if [ "$KEY" = "destructive_guard" ]; then
+      case "$(printf '%s' "$VALUE" | tr '[:upper:]' '[:lower:]')" in
+        wipes|on|yes|y|true|1|off|no|n|false|0) ;;
+        *) echo "Error: destructive_guard '$VALUE' not recognized. Valid values: wipes (refuse only wipes of a disk, the home folder, or a system or personal folder), on (every /careful check), off. Existing value left unchanged." >&2
+           exit 1 ;;
+      esac
+    fi
     # codex_reviews controls workflow outside CLI calls. Unlike the warn-and-default keys above,
     # an invalid value is REJECTED and the existing setting is left unchanged — a typo
     # must never silently flip the switch and turn paid Codex calls on or off.
@@ -1401,8 +1430,8 @@ $_gstack_legacy_root"
       echo "Error: autoplan_shadow '$VALUE' not recognized. Valid values: on, off. Existing value left unchanged." >&2
       exit 1
     fi
-    # browse_extension_id (D1) decides which Chrome extension may reach the
-    # browse daemon's token route and terminal socket. Reject anything that is
+    # browse_extension_id (D1) decides which Chrome extension the browse daemon
+    # connects to and its terminal socket accepts. Reject anything that is
     # not a Chrome extension ID; "" clears the override.
     if [ "$KEY" = "browse_extension_id" ] && [ -n "$VALUE" ] && ! printf '%s' "$VALUE" | LC_ALL=C grep -qE '^[a-p]{32}$'; then
       echo "Error: browse_extension_id '$VALUE' is not a Chrome extension ID (32 letters a-p, shown on chrome://extensions). Existing value left unchanged." >&2
@@ -1488,8 +1517,11 @@ $_gstack_legacy_root"
       transcript_marker_sync
       if [ "$KEY" = "transcript_ingest_mode" ]; then VALUE="$(_cfg_get transcript_ingest_mode)"; fi
     fi
+    # Counts go on: what an off that gstack-config never saw (an edited file) left behind goes first.
+    case "$KEY=$VALUE" in telemetry=anonymous|telemetry=community) [ "$(telemetry_saved)" != off ] || telemetry_clear ;; esac
     config_edit_commit
     config_unlock
+    if [ "$KEY" = "telemetry" ] && [ "$(telemetry_saved)" != on ]; then telemetry_clear; fi
     # Packs chosen: a waiting "these skills were removed" notice (bin/gstack-skill-upgrade.sh) is out of date.
     [ "$KEY" != "skill_packs" ] || rm -f "$STATE_DIR/skills-removed-notice"
     SAFE_VALUE="$VALUE"
@@ -1568,6 +1600,7 @@ $_gstack_legacy_root"
     if [ "$KEY" = "transcript_repos" ]; then transcript_marker_sync; fi
     config_edit_commit
     config_unlock
+    if [ "$KEY" = "telemetry" ] && [ "$(telemetry_saved)" != on ]; then telemetry_clear; fi
     ;;
   list)
     if [ -f "$CONFIG_FILE" ]; then
